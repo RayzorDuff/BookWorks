@@ -1,0 +1,39 @@
+id: relationship-id
+record_type: relationship
+title: Source record relationship to target record
+status: draft
+confidence: unknown
+summary: null
+relationship:
+  source:
+    record_type: source_document
+    id: source-document-id
+    scope: local
+  type: associated_with
+  target:
+    record_type: entity
+    id: entity-id
+    scope: local
+  direction: directed
+  state: unknown
+  valid_from: null
+  valid_to: null
+  inferred: false
+  review_status: unreviewed
+  support:
+    source_document_ids: []
+    citations: []
+  notes: null
+  unresolved_questions: []
+sources:
+  - description: Describe the evidence supporting this relationship.
+extraction:
+  status: not_started
+  method: manual
+  extracted_by: null
+  extracted_date: null
+  verified_by: null
+  verified_date: null
+  source_paths: []
+  limitations: []
+review_notes: []

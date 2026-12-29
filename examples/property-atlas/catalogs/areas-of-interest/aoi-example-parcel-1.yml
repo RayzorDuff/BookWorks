@@ -1,0 +1,27 @@
+id: aoi-example-parcel-1
+record_type: area_of_interest
+title: Example Parcel 1
+status: draft
+confidence: low
+geometry:
+  type: Polygon
+  coordinates:
+  - - - -105.001
+      - 40.0
+    - - -104.997
+      - 40.0
+    - - -104.997
+      - 40.003
+    - - -105.001
+      - 40.003
+    - - -105.001
+      - 40.0
+crs:
+  wkid: 4326
+provenance:
+  provider: manual
+  acquisition_job_id: acq-example-manual-query-bbox
+  acquired_at: '2026-01-01T00:00:00+00:00'
+  geometry_sha256: a4b8ecf818ee1924474943db7378479b0ce90b7983f83b27dc0e35cedf3b78dd
+publication_ids:
+- river-bend-atlas

@@ -1,0 +1,41 @@
+# Python / local tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Generated build output and staged artifacts
+build/
+publications/*/output/*
+!publications/*/output/.gitkeep
+
+# OS/editor noise
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+*.tmp
+*.bak
+
+# Machine-specific settings, tokens and caches
+.bookworks.local.yml
+.bookworks/
+credentials.json
+token.json
+client_secret*.json
+
+# Source evidence belongs in external source workspaces.
+archive/correspondence/*
+!archive/correspondence/.gitkeep
+!archive/correspondence/README.md
+archive/acquisitions/**
+!archive/acquisitions/.gitkeep
+!archive/acquisitions/README.md
+
+# Generated media is preserved in the artifact archive, not in Git.
+publications/*/assets/images/materialized/*
+publications/*/assets/maps/parcel-context/*.png
+publications/*/assets/maps/industrial-option/*.png
+research/*/maps/*.png
+research/*/maps/*.svg

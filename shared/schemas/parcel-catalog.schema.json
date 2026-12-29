@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/parcel-catalog.schema.json",
+  "title": "Parcel Catalog Record",
+  "allOf": [
+    {"$ref": "catalog-record.schema.json"},
+    {
+      "type": "object",
+      "properties": {
+        "record_type": {"const": "parcel"},
+        "facts": {
+          "type": "object",
+          "properties": {
+            "parcel_number": {"type": "string"},
+            "weld_account_number": {"type": ["string", "null"]},
+            "common_name": {"type": ["string", "null"]},
+            "atlas_role": {"type": ["string", "null"]},
+            "orientation_label": {"type": ["string", "null"]},
+            "acreage": {"type": ["number", "string", "null"]},
+            "account_type": {"type": ["string", "null"]},
+            "classification": {"type": ["string", "null"]},
+            "zoning": {"type": ["string", "null"]},
+            "address": {"type": ["string", "null"]},
+            "section": {"type": ["string", "null"]},
+            "township": {"type": ["string", "null"]},
+            "range": {"type": ["string", "null"]},
+            "legal_description": {"type": ["string", "null"]},
+            "irrigation_notes": {"type": ["string", "null"]},
+            "improvements_notes": {"type": ["string", "null"]}
+          },
+          "additionalProperties": true
+        }
+      }
+    }
+  ]
+}

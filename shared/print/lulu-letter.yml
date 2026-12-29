@@ -1,0 +1,15 @@
+printer: Lulu
+product: Print Book
+binding: paperback perfect bound
+trim_in: [8.5, 11]
+interior_bleed_in: 0.125
+color: Standard Color
+paper: 60 lb white uncoated
+finish: matte
+distribution: private
+cover_bleed_in: 0.125
+cover_safe_in: 0.5
+spine_caliper: 444
+spine_allowance_in: 0.06
+guide: https://assets.lulu.com/media/guides/en/lulu-book-creation-guide.pdf
+page_limits: [32, 800]

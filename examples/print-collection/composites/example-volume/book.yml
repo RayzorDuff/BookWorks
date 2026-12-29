@@ -1,0 +1,20 @@
+# Synthetic composite. All content is invented.
+title: Example Field Volume
+slug: example-volume
+author: Example Author
+edition: Example season
+history: First combined edition of two invented field books.
+required_text: [Example season]
+parts:
+  - slug: north-field
+    summary: An invented northern plot.
+  - slug: south-field
+    summary: An invented southern plot.
+profiles:
+  full:
+    version: 0.1.0
+    audience: private
+    label: Full edition
+    component_profiles: [default, default]
+    preface: Each part keeps its own numbering. Page numbers run through the volume.
+    contents_per_page: 27

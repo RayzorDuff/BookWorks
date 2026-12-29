@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/source-corpus.schema.json",
+  "title": "BookWorks shared source corpus",
+  "type": "object",
+  "required": ["id", "record_type", "title", "status", "confidence", "source_family", "scope", "publication_ids", "reuse_policy"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,127}$"},
+    "record_type": {"const": "source_corpus"},
+    "title": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["draft", "active", "inactive", "complete"]},
+    "confidence": {"type": "string", "enum": ["low", "medium", "high", "verified"]},
+    "summary": {"type": "string"},
+    "sources": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "source_family": {"type": "string", "minLength": 1},
+    "scope": {"type": "string", "enum": ["cross_publication", "publication", "property"]},
+    "publication_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "property_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "email_source_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "acquisition_job_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "archive": {
+      "type": "object",
+      "properties": {
+        "workspace": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+        "relative_path": {"type": "string", "minLength": 1}
+      },
+      "required": ["workspace", "relative_path"],
+      "additionalProperties": false
+    },
+    "reuse_policy": {
+      "type": "object",
+      "required": ["retrieve_once", "canonical_archive_scope", "review_per_publication"],
+      "properties": {
+        "retrieve_once": {"const": true},
+        "canonical_archive_scope": {"const": "shared"},
+        "review_per_publication": {"type": "boolean"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "sensitivity": {"type": "string", "enum": ["public", "ordinary", "sensitive", "restricted"]},
+        "render_policy": {"type": "string", "enum": ["normal", "metadata_only", "derived_only", "never_render"]},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "acquisition_approval": {
+      "type": "object",
+      "required": ["status", "approved_at", "basis"],
+      "properties": {
+        "status": {"const": "approved"},
+        "approved_at": {"type": "string", "format": "date"},
+        "basis": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "metrics": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

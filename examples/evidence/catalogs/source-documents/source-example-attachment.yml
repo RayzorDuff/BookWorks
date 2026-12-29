@@ -1,0 +1,30 @@
+id: source-example-attachment
+record_type: source_document
+title: Synthetic turn schedule
+status: active
+confidence: verified
+asset:
+  uri: bwasset://example-sources/email/attachments/turns.csv
+  original_filename: turns.csv
+  media_type: text/plain
+  format: csv
+  size_bytes: 19
+  sha256: 0869057b68522c6e9d959b496b43e4cf837056cbd83a873e6efcfa37fb19c44b
+facts:
+  document_type: attachment
+  publication_ids: []
+privacy:
+  sensitivity: public
+  notes:
+  - Synthetic.
+provenance:
+  intake_method: repository_fixture
+  intake_date: '2026-01-01'
+  acquired_from: BookWorks examples
+  notes: []
+extraction:
+  status: verified
+  source_paths:
+  - bwasset://example-sources/email/attachments/turns.csv
+open_questions: []
+review_notes: []

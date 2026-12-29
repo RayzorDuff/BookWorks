@@ -1,0 +1,50 @@
+id: example-source-document
+record_type: source_document
+title: Example source document
+status: draft
+confidence: high
+summary: Canonical inventory record for an original source.
+source:
+  path: archive/example.pdf
+  original_filename: example.pdf
+  media_type: application/pdf
+  format: pdf
+  size_bytes: 0
+  sha256: 0000000000000000000000000000000000000000000000000000000000000000
+facts:
+  document_type: unknown
+  document_date: null
+  received_date: null
+  acquired_date: null
+  filing_date: null
+  execution_date: null
+  effective_date: null
+  hearing_date: null
+  service_date: null
+  publication_date: null
+  creator_entity_ids: []
+  sender_entity_ids: []
+  recipient_entity_ids: []
+  issuing_body_entity_ids: []
+  publication_ids: []
+  related_document_ids: []
+privacy:
+  sensitivity: ordinary
+  notes: []
+provenance:
+  intake_method: manual_source_intake
+  intake_date: 'YYYY-MM-DD'
+  acquired_from: null
+  notes: []
+extraction:
+  status: source_collected
+  method: not_started
+  extracted_by: null
+  extracted_date: null
+  verified_by: null
+  verified_date: null
+  source_paths:
+    - archive/example.pdf
+  limitations: []
+open_questions: []
+review_notes: []

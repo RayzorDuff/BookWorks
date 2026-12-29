@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/catalog-record.schema.json",
+  "title": "BookWorks Catalog Record",
+  "type": "object",
+  "required": [
+    "id",
+    "record_type",
+    "title",
+    "status",
+    "confidence",
+    "sources"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "record_type": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "stub",
+        "draft",
+        "review",
+        "verified",
+        "archived"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "unknown",
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "source_type": {
+            "type": "string"
+          },
+          "last_verified": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "facts": {
+      "type": "object"
+    },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "review_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "extraction": {
+      "$ref": "extraction.schema.json"
+    }
+  },
+  "additionalProperties": true
+}

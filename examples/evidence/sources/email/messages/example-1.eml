@@ -1,0 +1,20 @@
+From: Example Sender <sender@example.invalid>
+To: Example Recipient <recipient@example.invalid>
+Date: Thu, 01 Jan 2026 12:00:00 +0000
+Subject: Synthetic irrigation schedule
+Message-ID: <example-1@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=b
+
+--b
+Content-Type: text/plain; charset=utf-8
+
+The invented irrigation turn is attached.
+
+--b
+Content-Type: text/csv; name=turns.csv
+Content-Disposition: attachment; filename=turns.csv
+
+day,hours
+Monday,4
+--b--

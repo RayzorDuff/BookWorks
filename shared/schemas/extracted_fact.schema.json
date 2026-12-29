@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BookWorks Extracted Fact Record",
+  "type": "object",
+  "required": ["id", "source_document", "source_type", "review_status", "facts"],
+  "properties": {
+    "id": { "type": "string" },
+    "source_document": { "type": "string" },
+    "source_type": { "type": "string" },
+    "review_status": {
+      "type": "string",
+      "enum": ["draft", "partial", "processed", "rejected", "verified"]
+    },
+    "reviewed_on": { "type": ["string", "null"] },
+    "reviewed_by": { "type": ["string", "null"] },
+    "summary": { "type": ["string", "null"] },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "category", "confidence", "statement"],
+        "properties": {
+          "id": { "type": "string" },
+          "category": { "type": "string" },
+          "confidence": { "type": "string", "enum": ["low", "medium", "high"] },
+          "applies_to": { "type": "array", "items": { "type": "string" } },
+          "date_observed": { "type": ["string", "null"] },
+          "date_inferred": { "type": ["string", "null"] },
+          "statement": { "type": "string" },
+          "supporting_excerpt": { "type": ["string", "null"] },
+          "source_location": { "type": ["string", "null"] },
+          "promoted_to_catalog": { "type": "boolean" },
+          "catalog_targets": { "type": "array", "items": { "type": "string" } },
+          "notes": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": true
+      }
+    },
+    "rejected_facts": { "type": "array" },
+    "open_questions": { "type": "array" }
+  },
+  "additionalProperties": true
+}

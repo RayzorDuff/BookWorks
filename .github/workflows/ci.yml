@@ -1,0 +1,43 @@
+name: CI
+
+# Synthetic fixtures and examples only. No credentials, no artifacts.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # A pushed legacy clone would bring a second root. Set the repository variable
+      # ENGINE_ROOT_COMMIT to the published root before the repository is made public.
+      - name: Require the published root commit only
+        env:
+          EXPECTED: ${{ vars.ENGINE_ROOT_COMMIT }}
+        run: |
+          roots="$(git rev-list --max-parents=0 HEAD)"
+          test -n "$EXPECTED" || { echo "ENGINE_ROOT_COMMIT is not set" >&2; exit 1; }
+          test "$roots" = "$EXPECTED" || { echo "unexpected root commit(s): $roots" >&2; exit 1; }
+      - name: Refuse collection content in the engine
+        run: |
+          for path in publications catalogs research archive migration releases composites; do
+            test ! -e "$path" || { echo "private collection path in the engine: $path" >&2; exit 1; }
+          done
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: pandoc/actions/setup@v1
+      - name: Install the document renderer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-writer librsvg2-bin fonts-dejavu-core
+      - name: Test the engine and build the synthetic examples
+        run: make setup test examples

@@ -1,0 +1,43 @@
+title: River Bend Stewardship Atlas
+subtitle: A synthetic example
+slug: river-bend-atlas
+type: land-stewardship-atlas
+status: draft
+version: 0.1.0
+author: Example Author
+privacy: public
+outputs:
+  docx: true
+  html: true
+  pdf: true
+chapters:
+- chapters/01-overview.md
+- chapters/02-records.md
+profiles:
+  family:
+    title: River Bend Family Edition
+    chapters:
+    - chapters/01-overview.md
+    - chapters/02-records.md
+    output_basename: river-bend-family
+    audience: family
+  public:
+    title: River Bend Public Summary
+    chapters:
+    - chapters/01-overview.md
+    output_basename: river-bend-public
+    audience: general
+generated_content:
+  parcels:
+    catalog: parcels
+    title: Parcel Inventory
+  wells:
+    renderer: well_depth_summary
+    catalog: wells
+    title: Well Summary
+  sources:
+    renderer: source_index
+    catalog: source-documents
+    title: Sources
+wordpress:
+  eyebrow: Example Collection

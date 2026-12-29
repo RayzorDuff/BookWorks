@@ -1,0 +1,9 @@
+title: North Field
+slug: north-field
+type: atlas
+author: Example Author
+status: draft
+version: 0.1.0
+chapters: []
+outputs:
+  pdf: true

@@ -1,0 +1,10 @@
+title: Example Field Notes
+slug: field-notes
+type: notes
+author: Example Author
+status: draft
+version: 0.1.0
+chapters:
+  - chapters/01-observations.md
+outputs:
+  html: true

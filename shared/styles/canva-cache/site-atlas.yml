@@ -1,0 +1,28 @@
+id: site-atlas
+colors:
+  paper: '#F5F2E9'
+  ink: '#253C35'
+  heading: '#304E42'
+  accent: '#9A6748'
+  muted: '#66736C'
+  table_header: '#DBE2DA'
+typography:
+  body: Georgia
+  heading: Arial
+  display: Georgia
+  body_pt: 10.5
+  title_pt: 28
+  caption_pt: 8.5
+  headings_pt:
+    1: 23
+    2: 15
+    3: 12
+page:
+  margins_in:
+    top: 1.0
+    bottom: 1.0
+    left: 0.9
+    right: 0.9
+  chapter_page_break: true
+  header_title: true
+  footer_page_number: true

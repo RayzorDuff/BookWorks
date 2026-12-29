@@ -1,0 +1,6 @@
+# Copy into a collection as .bookworks.local.yml. Never commit the copy.
+artifact_root: "/path/to/artifacts/example"
+asset_roots:
+  example-sources: "/path/to/sources/example"
+api_keys:
+  OPENROUTESERVICE_API_KEY: ""

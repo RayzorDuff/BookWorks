@@ -1,0 +1,343 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/source-document.schema.json",
+  "title": "BookWorks Source Document Catalog Record",
+  "type": "object",
+  "required": [
+    "id",
+    "record_type",
+    "title",
+    "status",
+    "confidence",
+    "facts",
+    "provenance",
+    "extraction"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "record_type": {
+      "const": "source_document"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "active",
+        "superseded",
+        "withdrawn",
+        "archived"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "verified"
+      ]
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "path",
+        "original_filename",
+        "media_type",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "original_filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "media_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": true
+    },
+    "facts": {
+      "type": "object",
+      "required": [
+        "document_type"
+      ],
+      "properties": {
+        "document_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "document_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "received_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "acquired_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "filing_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "execution_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "effective_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hearing_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "service_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "publication_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "creator_entity_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sender_entity_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "recipient_entity_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "issuing_body_entity_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "publication_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "related_document_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "sensitivity": {
+          "type": "string",
+          "enum": [
+            "public",
+            "ordinary",
+            "sensitive",
+            "restricted"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "render_policy": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "metadata_only",
+            "derived_only",
+            "never_render"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "provenance": {
+      "type": "object",
+      "required": [
+        "intake_method",
+        "intake_date"
+      ],
+      "properties": {
+        "intake_method": {
+          "type": "string",
+          "minLength": 1
+        },
+        "intake_date": {
+          "type": "string",
+          "minLength": 1
+        },
+        "acquired_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "extraction": {
+      "type": "object",
+      "required": [
+        "status",
+        "source_paths"
+      ],
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "source_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "open_questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "review_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "asset": {
+      "type": "object",
+      "required": [
+        "uri",
+        "original_filename",
+        "media_type",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "pattern": "^bwasset://[a-z0-9]+(?:-[a-z0-9]+)*/[^\\\\?#]+$"
+        },
+        "original_filename": {
+          "type": "string",
+          "minLength": 1
+        },
+        "media_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "format": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "oneOf": [
+    {
+      "required": [
+        "source"
+      ],
+      "not": {
+        "required": [
+          "asset"
+        ]
+      }
+    },
+    {
+      "required": [
+        "asset"
+      ],
+      "not": {
+        "required": [
+          "source"
+        ]
+      }
+    }
+  ]
+}

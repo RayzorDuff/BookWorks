@@ -1,0 +1,19 @@
+id: acq-example-larimer-county-describe-layer
+record_type: acquisition_job
+provider: larimer-county
+provider_version: '2'
+operation: describe_layer
+status: queued
+parameters: {}
+publication_ids:
+- river-bend-atlas
+created_at: '2026-01-01T00:00:00+00:00'
+updated_at: '2026-01-01T00:00:00+00:00'
+attempts: 0
+max_attempts: 3
+dry_run: true
+artifacts: []
+audit:
+- at: '2026-01-01T00:00:00+00:00'
+  event: enqueued
+  note: Synthetic example.

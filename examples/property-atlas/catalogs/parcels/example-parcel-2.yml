@@ -1,0 +1,17 @@
+id: example-parcel-2
+record_type: parcel
+title: Example Parcel 2
+status: active
+confidence: verified
+summary: Invented parcel.
+sources:
+- source-example-deed
+facts:
+  parcel_number: EX-0002
+  county: Example
+  state: CO
+  acres: 15.5
+extraction:
+  status: verified
+  source_paths:
+  - bwasset://example-sources/deeds/example-deed.txt

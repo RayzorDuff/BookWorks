@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BookWorks chapter provenance schema",
+  "type": "object",
+  "properties": {
+    "sources": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "interviews": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "observations": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "research_notes": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["high", "medium", "low", "unknown"]
+    },
+    "last_reviewed": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}

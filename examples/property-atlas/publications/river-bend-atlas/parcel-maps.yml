@@ -1,0 +1,23 @@
+version: 1
+publication_id: river-bend-atlas
+renderer: arcgis-raster-export-v1
+required: false
+defaults:
+  width_px: 800
+  map_height_px: 500
+  context_buffer_ratio: 0.3
+  minimum_context_m: 180
+  output_directory: assets/maps/parcel-context
+  retain_svg: false
+  imagery_service: https://imagery.example.invalid/arcgis/rest/services/World_Imagery/MapServer
+  reference_services:
+  - https://reference.example.invalid/arcgis/rest/services/Roads/MapServer
+  attribution: Synthetic example.
+  font_family: sans-serif
+maps:
+- id: example-parcel-1
+  property_id: example-parcel-1
+  aoi_id: aoi-example-parcel-1
+  chapter: chapters/01-overview.md
+  map_number: 1
+  title: Example Parcel 1

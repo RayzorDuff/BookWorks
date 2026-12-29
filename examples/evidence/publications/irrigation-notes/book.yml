@@ -1,0 +1,17 @@
+title: Irrigation Evidence Notes
+slug: irrigation-notes
+type: notes
+status: draft
+version: 0.1.0
+author: Example Author
+privacy: public
+outputs:
+  html: true
+  docx: true
+chapters:
+- chapters/01-evidence.md
+generated_content:
+  sources:
+    renderer: source_index
+    catalog: source-documents
+    title: Evidence

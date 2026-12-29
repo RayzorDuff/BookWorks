@@ -1,0 +1,39 @@
+id: field-atlas
+display_name: Field Atlas
+basis: pandoc-default-reference
+description: >-
+  A restrained natural-history / field-guide treatment for land atlases. It is
+  generated from Pandoc's own default DOCX reference document so BookWorks keeps
+  the style names Pandoc expects while changing typography, page geometry,
+  headings, captions, headers, and footers.
+docx:
+  body_font: Georgia
+  heading_font: Arial
+  monospace_font: Courier New
+  body_size_pt: 10.5
+  body_color: "2F312D"
+  heading_color: "44533F"
+  accent_color: "7A6747"
+  muted_color: "6B6E66"
+  margins_in:
+    top: 0.78
+    bottom: 0.72
+    left: 0.82
+    right: 0.82
+  title_size_pt: 26
+  subtitle_size_pt: 13
+  heading_sizes_pt:
+    1: 21
+    2: 15
+    3: 11.5
+    4: 10.5
+  chapter_page_break: true
+  header_title: true
+  footer_page_number: true
+  caption_size_pt: 8.5
+  table_font_size_pt: 9
+  toc: false
+html:
+  css: shared/styles/field-atlas/book.css
+pdf:
+  source: docx

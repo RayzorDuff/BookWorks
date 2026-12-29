@@ -1,0 +1,21 @@
+title: "Untitled Book"
+subtitle: ""
+slug: "untitled-book"
+type: "book"
+status: "seed"
+version: "0.1.0"
+author: "Author Name"
+privacy: "private"
+tags: []
+outputs:
+  pdf: true
+  docx: true
+  html: true
+figure_registry: "registries/figures.yml"
+table_registry: "registries/tables.yml"
+decision_journal: "journal/"
+bibliography:
+  - references/README.md
+chapters:
+  - chapters/00-preface.md
+appendices: []

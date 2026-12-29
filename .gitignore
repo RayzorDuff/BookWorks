@@ -1,0 +1,9 @@
+.venv/
+.bookworks/
+.bookworks.local.yml
+__pycache__/
+*.pyc
+build/
+**/output/*
+!**/output/.gitkeep
+**/assets/images/materialized/

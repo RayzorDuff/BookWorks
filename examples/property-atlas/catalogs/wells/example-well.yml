@@ -1,0 +1,14 @@
+id: example-well
+record_type: well
+title: Example House Well
+status: active
+confidence: verified
+summary: Invented well.
+sources:
+- source-example-deed
+facts:
+  depth_ft: 180
+extraction:
+  status: verified
+  source_paths:
+  - bwasset://example-sources/deeds/example-deed.txt

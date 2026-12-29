@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/area-of-interest.schema.json",
+  "title": "BookWorks area of interest",
+  "type": "object",
+  "required": ["id", "record_type", "title", "status", "confidence", "geometry", "crs", "provenance"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,127}$"},
+    "record_type": {"const": "area_of_interest"},
+    "title": {"type": "string", "minLength": 1},
+    "status": {"enum": ["draft", "reviewed", "verified", "superseded"]},
+    "confidence": {"enum": ["low", "medium", "high"]},
+    "summary": {"type": ["string", "null"]},
+    "geometry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "coordinates"],
+          "properties": {
+            "type": {"const": "Point"},
+            "coordinates": {"type": "array", "minItems": 2, "items": {"type": "number"}}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["type", "coordinates"],
+          "properties": {
+            "type": {"enum": ["Polygon", "MultiPolygon"]},
+            "coordinates": {"type": "array", "minItems": 1}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "crs": {
+      "type": "object",
+      "required": ["wkid"],
+      "properties": {
+        "wkid": {"type": "integer", "minimum": 1},
+        "name": {"type": ["string", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "bounds": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {"type": "number"}
+    },
+    "provenance": {
+      "type": "object",
+      "required": ["provider", "acquisition_job_id", "acquired_at", "geometry_sha256"],
+      "properties": {
+        "provider": {"type": "string", "minLength": 1},
+        "provider_version": {"type": ["string", "null"]},
+        "acquisition_job_id": {"type": "string", "minLength": 1},
+        "acquired_at": {"type": "string", "minLength": 1},
+        "source_url": {"type": ["string", "null"]},
+        "source_layer": {"type": ["string", "null"]},
+        "source_feature_id": {"type": ["string", "null"]},
+        "geometry_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "parent_aoi_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "derivation": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "publication_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "review_notes": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

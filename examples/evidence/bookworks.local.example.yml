@@ -1,0 +1,3 @@
+# Copy to .bookworks.local.yml with absolute paths.
+asset_roots:
+  example-sources: /absolute/path/to/this/collection/sources

@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BookWorks private financial document interpretation",
+  "type": "object",
+  "required": ["document_type", "confidence", "transactions", "warnings"],
+  "properties": {
+    "document_type": {
+      "enum": [
+        "bank_statement",
+        "credit_card_statement",
+        "investment_statement",
+        "retirement_statement",
+        "loan_statement",
+        "pay_statement",
+        "tax_document",
+        "insurance_statement",
+        "sworn_financial_statement",
+        "receipt_or_invoice",
+        "source_note",
+        "other"
+      ]
+    },
+    "institution": {"type": ["string", "null"]},
+    "statement_start": {"type": ["string", "null"]},
+    "statement_end": {"type": ["string", "null"]},
+    "account_last4": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9-]{1,8}$"
+    },
+    "ending_balance": {"type": ["number", "null"]},
+    "minimum_payment": {"type": ["number", "null"]},
+    "transactions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["date", "description", "amount", "direction", "category_suggestion", "confidence"],
+        "properties": {
+          "date": {"type": ["string", "null"]},
+          "description": {"type": "string"},
+          "amount": {"type": "number"},
+          "direction": {"enum": ["debit", "credit", "unknown"]},
+          "category_suggestion": {
+            "enum": [
+              "housing",
+              "utilities",
+              "groceries",
+              "dining_out",
+              "health_care",
+              "transportation",
+              "child_expenses",
+              "legal_accounting",
+              "entertainment",
+              "streaming",
+              "subscriptions",
+              "charity_worship",
+              "personal_care",
+              "pets",
+              "travel_hobbies",
+              "membership_clubs",
+              "insurance",
+              "debt_payment",
+              "investment_transfer",
+              "income",
+              "transfer",
+              "business",
+              "uncategorized"
+            ]
+          },
+          "confidence": {"enum": ["high", "medium", "low"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "payroll": {
+      "type": ["object", "null"],
+      "properties": {
+        "pay_period_start": {"type": ["string", "null"]},
+        "pay_period_end": {"type": ["string", "null"]},
+        "gross_pay": {"type": ["number", "null"]},
+        "net_pay": {"type": ["number", "null"]},
+        "deductions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "amount"],
+            "properties": {
+              "label": {"type": "string"},
+              "amount": {"type": "number"}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["deductions"],
+      "additionalProperties": false
+    },
+    "source_notes": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "tax_values": {
+      "type": ["object", "null"],
+      "properties": {
+        "tax_year": {"type": ["integer", "null"]},
+        "wages_salaries_tips": {"type": ["number", "null"]},
+        "adjusted_gross_income": {"type": ["number", "null"]},
+        "taxable_income": {"type": ["number", "null"]},
+        "total_tax": {"type": ["number", "null"]},
+        "federal_income_tax_withheld": {"type": ["number", "null"]},
+        "refund": {"type": ["number", "null"]},
+        "amount_owed": {"type": ["number", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "sfs_metadata": {
+      "type": ["object", "null"],
+      "properties": {
+        "party_role": {"enum": ["respondent", "petitioner", "co_petitioner", "unknown"]},
+        "statement_date": {"type": ["string", "null"]}
+      },
+      "required": ["party_role", "statement_date"],
+      "additionalProperties": false
+    },
+    "sfs_values": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field_id", "value", "confidence"],
+        "properties": {
+          "field_id": {"type": "string"},
+          "value": {"type": ["number", "string", "null"]},
+          "confidence": {"enum": ["high", "medium", "low"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "confidence": {"enum": ["high", "medium", "low"]},
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/acquisition-job.schema.json",
+  "title": "BookWorks acquisition job",
+  "type": "object",
+  "required": [
+    "id",
+    "record_type",
+    "provider",
+    "provider_version",
+    "operation",
+    "status",
+    "parameters",
+    "created_at",
+    "updated_at",
+    "attempts",
+    "max_attempts",
+    "artifacts",
+    "audit"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{2,127}$"
+    },
+    "record_type": {
+      "const": "acquisition_job"
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operation": {
+      "enum": [
+        "search_owner",
+        "search_property_owner",
+        "search_property_owner_history",
+        "search_building_details",
+        "search_parcel",
+        "search_zoning",
+        "search_subdivision",
+        "search_lot",
+        "search_identifier",
+        "search_well_permit",
+        "search_wdid",
+        "download_document",
+        "download_report",
+        "download_map",
+        "extract_acquisition_metadata",
+        "query_geometry",
+        "query_bbox",
+        "query_point",
+        "query_radius",
+        "describe_layer",
+        "download_features",
+        "download_dataset",
+        "download_raster",
+        "isochrone",
+        "preview_messages",
+        "acquire_messages",
+        "sync_messages"
+      ]
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "partial",
+        "failed",
+        "retryable",
+        "paused",
+        "awaiting_review"
+      ]
+    },
+    "parameters": {
+      "type": "object"
+    },
+    "publication_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string"
+    },
+    "started_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "completed_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_attempts": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "size_bytes",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uri": {
+            "type": "string",
+            "pattern": "^bwasset://[a-z0-9]+(?:-[a-z0-9]+)*/[^\\\\?#]+$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "path"
+            ],
+            "not": {
+              "required": [
+                "uri"
+              ]
+            }
+          },
+          {
+            "required": [
+              "uri"
+            ],
+            "not": {
+              "required": [
+                "path"
+              ]
+            }
+          }
+        ],
+        "additionalProperties": true
+      }
+    },
+    "source_document_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "area_of_interest_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "property_candidate_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "property_ownership_history_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true
+    },
+    "result_metadata": {
+      "type": "object"
+    },
+    "last_message": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "last_error": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "audit": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "at",
+          "event"
+        ]
+      }
+    }
+  },
+  "additionalProperties": true
+}

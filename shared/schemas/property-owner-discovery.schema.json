@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/property-owner-discovery.schema.json",
+  "title": "BookWorks property owner discovery definition",
+  "type": "object",
+  "required": ["id", "record_type", "title", "status", "confidence", "state", "owners"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,127}$"},
+    "record_type": {"const": "property_owner_discovery"},
+    "title": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["draft", "active", "inactive", "archived"]},
+    "confidence": {"type": "string", "enum": ["unknown", "low", "medium", "high", "verified"]},
+    "summary": {"type": "string"},
+    "state": {"type": "string", "pattern": "^[A-Z]{2}$"},
+    "owners": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "canonical_name", "search_variants"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,127}$"},
+          "canonical_name": {"type": "string", "minLength": 1},
+          "entity_id": {"type": ["string", "null"]},
+          "search_variants": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "notes": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "notes": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

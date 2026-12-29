@@ -1,0 +1,3 @@
+build/
+publications/*/output/
+.bookworks.local.yml

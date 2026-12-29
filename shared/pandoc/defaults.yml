@@ -1,0 +1,17 @@
+standalone: true
+toc: true
+toc-depth: 3
+number-sections: true
+metadata:
+  lang: en-US
+  documentclass: report
+  geometry: margin=1in
+  colorlinks: true
+css:
+  - ${.}/../styles/book.css
+filters:
+  - ${.}/ai_assisted.lua
+  - ${.}/full_page_figures.lua
+resource-path:
+  - .
+  - ${.}/..

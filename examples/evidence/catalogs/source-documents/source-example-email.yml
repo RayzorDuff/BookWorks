@@ -1,0 +1,30 @@
+id: source-example-email
+record_type: source_document
+title: Synthetic irrigation email
+status: active
+confidence: verified
+asset:
+  uri: bwasset://example-sources/email/messages/example-1.eml
+  original_filename: example-1.eml
+  media_type: text/plain
+  format: eml
+  size_bytes: 483
+  sha256: 1770d68d77b4ef403232a5f9d5bd2f5f55425ddf3b1e70ea635097c03be28bfa
+facts:
+  document_type: email
+  publication_ids: []
+privacy:
+  sensitivity: public
+  notes:
+  - Synthetic.
+provenance:
+  intake_method: repository_fixture
+  intake_date: '2026-01-01'
+  acquired_from: BookWorks examples
+  notes: []
+extraction:
+  status: verified
+  source_paths:
+  - bwasset://example-sources/email/messages/example-1.eml
+open_questions: []
+review_notes: []

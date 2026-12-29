@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/email-source.schema.json",
+  "title": "BookWorks email source definition",
+  "type": "object",
+  "required": ["record_type", "provider", "source_set", "selector"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,127}$"},
+    "record_type": {"const": "email_source"},
+    "title": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["draft", "active", "inactive"]},
+    "confidence": {"type": "string", "enum": ["low", "medium", "high", "verified"]},
+    "summary": {"type": "string"},
+    "sources": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+    "provider": {"const": "gmail"},
+    "source_set": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,127}$"},
+    "project_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "selector": {
+      "type": "object",
+      "properties": {
+        "query": {"type": "string", "minLength": 1},
+        "label_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
+        "message_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true},
+        "thread_ids": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1, "uniqueItems": true}
+      },
+      "anyOf": [
+        {"required": ["query"]}, {"required": ["label_ids"]}, {"required": ["message_ids"]}, {"required": ["thread_ids"]}
+      ],
+      "additionalProperties": false
+    },
+    "thread_mode": {"enum": ["matched_messages_only", "complete_matched_threads"], "default": "matched_messages_only"},
+    "include_attachments": {"type": "boolean", "default": true},
+    "archive_raw_message": {"type": "boolean", "default": true},
+    "incremental": {"type": "boolean", "default": false, "description": "When true during initial acquisition, capture Gmail history state for later bounded incremental synchronization."},
+    "archive": {
+      "type": "object",
+      "properties": {
+        "workspace": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+        "relative_path": {"type": "string", "minLength": 1}
+      },
+      "required": ["workspace", "relative_path"],
+      "additionalProperties": false
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "live_mailbox_external_analysis": {"const": false},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "include_spam_trash": {"type": "boolean", "default": false},
+    "sample_limit": {"type": "integer", "minimum": 0, "maximum": 100, "default": 20},
+    "max_messages": {"type": "integer", "minimum": 1, "maximum": 100000, "default": 100, "description": "Safety cap for live acquisition; selectors resolving above this count fail closed."}
+  },
+  "additionalProperties": false
+}

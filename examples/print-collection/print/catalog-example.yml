@@ -1,0 +1,32 @@
+# Synthetic print catalog.
+edition: Example season
+footer: Example edition
+editions:
+  volume:
+    slug: example-volume
+    profile: full
+    title: Example Field Volume
+    lines: [Example, Field, Volume]
+    label: Example edition
+    theme: fields
+    background: "123B40"
+    accent: "F4BA66"
+    heading: Sample heading
+    description: An invented description of an invented place.
+    detail: Nothing here describes a real property.
+    note: This is a synthetic edition used to exercise print packaging.
+    quantity: 1
+  north:
+    slug: north-field
+    profile: default
+    title: North Field
+    lines: [North, Field]
+    label: Example edition
+    theme: fields
+    background: "123B40"
+    accent: "F4BA66"
+    heading: Sample heading
+    description: An invented description of an invented place.
+    detail: Nothing here describes a real property.
+    note: This is a synthetic edition used to exercise print packaging.
+    quantity: 1

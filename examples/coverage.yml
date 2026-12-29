@@ -1,0 +1,528 @@
+# Capability -> example -> regression test. test_examples.py enforces provider rows.
+features:
+  composite-and-print-production:
+    example: examples/print-collection/run.py
+    tests:
+    - shared/tests/test_print_example.py
+    - shared/tests/test_print_production.py
+  publication-profiles:
+    example: examples/property-atlas/publications/river-bend-atlas/book.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_publication_profiles.py
+  docx-html-pdf:
+    example: examples/property-atlas/publications/river-bend-atlas/book.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_publication_cover.py
+    - shared/tests/test_full_page_figures.py
+    - shared/tests/test_normalize_docx_tables.py
+    - shared/tests/test_populate_docx_toc.py
+  collection-renderer-extension:
+    example: examples/property-atlas/shared/extensions/well_summary.py
+    tests:
+    - shared/tests/test_examples.py
+  parcel-maps:
+    example: examples/property-atlas/publications/river-bend-atlas/parcel-maps.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_spatial_provider.py
+    - shared/tests/test_research_map_artifacts.py
+  areas-of-interest:
+    example: examples/property-atlas/catalogs/areas-of-interest
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_aoi_queue.py
+  source-provenance:
+    example: examples/evidence/catalogs/source-documents
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_asset_workspaces.py
+    - shared/tests/test_check_source_assets.py
+  email-and-attachments:
+    example: examples/evidence/sources/email
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_gmail_auth.py
+    - shared/tests/test_gmail_source_overlap.py
+    - shared/tests/test_email_source_definitions.py
+    - shared/tests/test_validate_email_sources.py
+  themes-and-canva:
+    example: examples/property-atlas/publications/river-bend-atlas/book.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_canva_style_spec.py
+    - shared/tests/test_canva_theme_layout.py
+    - shared/tests/test_canva_visual_style_import.py
+    - shared/tests/test_chapter_art.py
+  wordpress-packaging:
+    example: examples/property-atlas/publications/river-bend-atlas/book.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_package_wordpress_deployment.py
+  external-collections:
+    example: examples/property-atlas/bookworks.yml
+    tests:
+    - shared/tests/test_examples.py
+providers:
+  arcgis-rest:
+    operations:
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    - query_point
+    - query_radius
+    - download_features
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-arcgis-rest-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-arcgis-rest-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-arcgis-rest-query-bbox.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-arcgis-rest-query-point.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-arcgis-rest-query-radius.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-arcgis-rest-download-features.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_spatial_provider.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    - shared/tests/test_usda_naip_provider.py
+    - shared/tests/test_usgs_3dhp_provider.py
+    parser_fixture: true
+    live_smoke: false
+  boulder-county:
+    operations:
+    - search_property_owner
+    - search_building_details
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-boulder-county-search-property-owner.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-boulder-county-search-building-details.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_bulk_dwr_providers.py
+    parser_fixture: true
+    live_smoke: false
+  colorado-dwr:
+    operations:
+    - search_well_permit
+    - search_wdid
+    - search_identifier
+    - query_geometry
+    - query_bbox
+    - download_dataset
+    - download_document
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-dwr-search-well-permit.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-dwr-search-wdid.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-dwr-search-identifier.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-dwr-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-dwr-query-bbox.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-dwr-download-dataset.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-dwr-download-document.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_bulk_dwr_providers.py
+    parser_fixture: true
+    live_smoke: false
+  colorado-public-parcels:
+    operations:
+    - search_parcel
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-colorado-public-parcels-search-parcel.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+  costilla-county:
+    operations:
+    - search_parcel
+    - search_identifier
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    - query_point
+    - query_radius
+    - download_features
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-search-parcel.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-search-identifier.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-query-bbox.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-query-point.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-query-radius.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-costilla-county-download-features.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+  denver-county:
+    operations:
+    - search_property_owner
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-denver-county-search-property-owner.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+  fema-nfhl:
+    operations:
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-fema-nfhl-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-fema-nfhl-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-fema-nfhl-query-bbox.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_environmental_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: true
+  gmail:
+    operations:
+    - preview_messages
+    - acquire_messages
+    - sync_messages
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-gmail-preview-messages.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-gmail-acquire-messages.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-gmail-sync-messages.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_manual_gmail_providers.py
+    parser_fixture: true
+    live_smoke: false
+  govos-publicsearch:
+    operations:
+    - search_property_owner_history
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-govos-publicsearch-search-property-owner-history.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_nebraska_govos_providers.py
+    parser_fixture: true
+    live_smoke: false
+  jefferson-county:
+    operations:
+    - search_property_owner
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-jefferson-county-search-property-owner.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+  larimer-county:
+    operations:
+    - search_parcel
+    - search_identifier
+    - search_zoning
+    - search_subdivision
+    - search_lot
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    - query_point
+    - query_radius
+    - download_features
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-search-parcel.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-search-identifier.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-search-zoning.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-search-subdivision.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-search-lot.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-query-bbox.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-query-point.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-query-radius.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-larimer-county-download-features.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+  logan-county:
+    operations:
+    - search_property_owner
+    - search_parcel
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-logan-county-search-property-owner.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-logan-county-search-parcel.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_html_providers.py
+    parser_fixture: true
+    live_smoke: false
+  logan-county-gis:
+    operations:
+    - search_parcel
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-logan-county-gis-search-parcel.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+  manual:
+    operations:
+    - search_owner
+    - search_property_owner
+    - search_property_owner_history
+    - search_parcel
+    - search_zoning
+    - search_identifier
+    - search_well_permit
+    - search_wdid
+    - download_document
+    - download_report
+    - download_map
+    - extract_acquisition_metadata
+    - query_geometry
+    - query_bbox
+    - query_point
+    - query_radius
+    - describe_layer
+    - download_features
+    - download_dataset
+    - download_raster
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-owner.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-property-owner.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-property-owner-history.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-parcel.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-zoning.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-identifier.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-well-permit.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-search-wdid.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-download-document.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-download-report.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-download-map.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-extract-acquisition-metadata.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-query-bbox.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-query-point.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-query-radius.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-download-features.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-download-dataset.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-manual-download-raster.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_manual_gmail_providers.py
+    parser_fixture: true
+    live_smoke: false
+  nebraska-assessors-online:
+    operations:
+    - search_property_owner
+    - search_parcel
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-nebraska-assessors-online-search-property-owner.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-nebraska-assessors-online-search-parcel.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_nebraska_govos_providers.py
+    parser_fixture: true
+    live_smoke: false
+  nebraska-statewide-parcels:
+    operations:
+    - search_parcel
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-nebraska-statewide-parcels-search-parcel.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_nebraska_statewide_parcels_provider.py
+    parser_fixture: true
+    live_smoke: false
+  noaa-swdi:
+    operations:
+    - download_dataset
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-noaa-swdi-download-dataset.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_property_noaa_swdi_provider.py
+    parser_fixture: true
+    live_smoke: false
+  public-document:
+    operations:
+    - download_document
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-public-document-download-document.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_public_document_provider.py
+    parser_fixture: true
+    live_smoke: false
+  public-frontsteps-library:
+    operations:
+    - download_dataset
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-public-frontsteps-library-download-dataset.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_public_frontsteps_provider.py
+    parser_fixture: true
+    live_smoke: false
+  public-sharepoint-library:
+    operations:
+    - download_dataset
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-public-sharepoint-library-download-dataset.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_public_sharepoint_provider.py
+    parser_fixture: true
+    live_smoke: false
+  pueblo-county:
+    operations:
+    - search_property_owner
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-pueblo-county-search-property-owner.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_html_providers.py
+    parser_fixture: true
+    live_smoke: false
+  usda-cdl:
+    operations:
+    - query_geometry
+    - query_bbox
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usda-cdl-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usda-cdl-query-bbox.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_usda_cdl_provider.py
+    parser_fixture: true
+    live_smoke: false
+  usda-naip:
+    operations:
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usda-naip-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usda-naip-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usda-naip-query-bbox.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_usda_naip_provider.py
+    parser_fixture: true
+    live_smoke: false
+  usda-ssurgo:
+    operations:
+    - query_geometry
+    - query_bbox
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usda-ssurgo-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usda-ssurgo-query-bbox.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_usda_ssurgo_provider.py
+    parser_fixture: true
+    live_smoke: false
+  usfws-nwi:
+    operations:
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usfws-nwi-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usfws-nwi-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usfws-nwi-query-bbox.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_environmental_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+  usgs-3dep:
+    operations:
+    - query_geometry
+    - query_bbox
+    - query_point
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usgs-3dep-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usgs-3dep-query-bbox.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usgs-3dep-query-point.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_usgs_3dep_provider.py
+    parser_fixture: true
+    live_smoke: true
+  usgs-3dhp:
+    operations:
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usgs-3dhp-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usgs-3dhp-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-usgs-3dhp-query-bbox.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_usgs_3dhp_provider.py
+    parser_fixture: true
+    live_smoke: false
+  valhalla:
+    operations:
+    - isochrone
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-valhalla-isochrone.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_valhalla_provider.py
+    parser_fixture: true
+    live_smoke: false
+  weld-county:
+    operations:
+    - search_owner
+    - search_property_owner
+    - search_parcel
+    - search_identifier
+    - download_report
+    - extract_acquisition_metadata
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-county-search-owner.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-county-search-property-owner.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-county-search-parcel.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-county-search-identifier.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-county-download-report.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-county-extract-acquisition-metadata.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_html_providers.py
+    parser_fixture: true
+    live_smoke: false
+  weld-gis:
+    operations:
+    - search_parcel
+    - search_zoning
+    - describe_layer
+    - query_geometry
+    - query_bbox
+    - query_point
+    - query_radius
+    - download_features
+    example_jobs:
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-search-parcel.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-search-zoning.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-describe-layer.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-query-geometry.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-query-bbox.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-query-point.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-query-radius.yml
+    - examples/property-atlas/research/acquisition-queue/jobs/acq-example-weld-gis-download-features.yml
+    tests:
+    - shared/tests/test_examples.py
+    - shared/tests/test_synthetic_arcgis_providers.py
+    parser_fixture: true
+    live_smoke: false
+limitations:
+- 'parcel-maps: the example is validated with a dry run; live imagery export is not exercised.'
+- 'canva: fixtures only; no live Canva account.'
+- 'print packaging: the example draws its own component books; renderer output is not checked for print readiness.'
+- 'gmail: no live mailbox is ever used by examples or CI.'
+- 'provider layout-change detection is tested on synthetic pages only; no live comparison.'

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/property-relationship.schema.json",
+  "title": "BookWorks Property Relationship Record",
+  "type": "object",
+  "required": ["id", "record_type", "title", "status", "confidence", "facts", "sources", "extraction"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "record_type": {"const": "property_relationship"},
+    "title": {"type": "string", "minLength": 1},
+    "status": {"type": "string"},
+    "confidence": {"type": "string"},
+    "summary": {"type": "string"},
+    "facts": {
+      "type": "object",
+      "required": ["source_property_id", "relationship_type", "target"],
+      "properties": {
+        "source_property_id": {"type": "string", "minLength": 1},
+        "relationship_type": {
+          "enum": [
+            "adjacent_to",
+            "formerly_owned",
+            "leased_to",
+            "residence_for",
+            "part_of_atlas",
+            "out_of_boundary_related",
+            "supports_stewardship_context"
+          ]
+        },
+        "target": {
+          "type": "object",
+          "required": ["type", "id"],
+          "properties": {
+            "type": {"enum": ["property", "publication", "entity"]},
+            "id": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": true
+        },
+        "valid_from": {"type": ["string", "null"]},
+        "valid_to": {"type": ["string", "null"]},
+        "notes": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "sources": {"type": "array", "minItems": 1},
+    "extraction": {"type": "object"}
+  },
+  "additionalProperties": true
+}

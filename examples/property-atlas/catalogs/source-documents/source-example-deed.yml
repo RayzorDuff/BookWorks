@@ -1,0 +1,30 @@
+id: source-example-deed
+record_type: source_document
+title: Example deed
+status: active
+confidence: verified
+asset:
+  uri: bwasset://example-sources/deeds/example-deed.txt
+  original_filename: example-deed.txt
+  media_type: text/plain
+  format: txt
+  size_bytes: 97
+  sha256: 15f059b3e28d13cc91b2c133dde4e891149ea41791533d72a601460f59d77df6
+facts:
+  document_type: deed
+  publication_ids: []
+privacy:
+  sensitivity: public
+  notes:
+  - Synthetic.
+provenance:
+  intake_method: repository_fixture
+  intake_date: '2026-01-01'
+  acquired_from: BookWorks examples
+  notes: []
+extraction:
+  status: verified
+  source_paths:
+  - bwasset://example-sources/deeds/example-deed.txt
+open_questions: []
+review_notes: []

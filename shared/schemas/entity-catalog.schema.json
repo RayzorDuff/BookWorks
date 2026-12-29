@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bookworks.local/schemas/entity-catalog.schema.json",
+  "title": "BookWorks Entity Catalog Record",
+  "type": "object",
+  "required": ["id", "record_type", "title", "status", "confidence", "sources", "facts", "extraction"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+    "record_type": {"const": "entity"},
+    "title": {"type": "string", "minLength": 1},
+    "status": {"type": "string"},
+    "confidence": {"type": "string"},
+    "sources": {"type": "array"},
+    "facts": {
+      "type": "object",
+      "required": ["entity_type", "display_name"],
+      "properties": {
+        "entity_type": {
+          "type": "string",
+          "enum": ["person", "family", "business", "government_agency", "contractor", "organization"]
+        },
+        "display_name": {"type": "string", "minLength": 1},
+        "aliases": {"type": "array", "items": {"type": "string"}},
+        "roles": {"type": "array", "items": {"type": "string"}},
+        "members": {"type": "array", "items": {"type": "string"}},
+        "related_property_ids": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "privacy": {
+      "type": "object",
+      "properties": {
+        "sensitivity": {"type": "string", "enum": ["public", "ordinary", "sensitive", "restricted"]},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}
