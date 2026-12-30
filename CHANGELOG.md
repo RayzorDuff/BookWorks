@@ -9,7 +9,7 @@
 
 ### Additions
 
-- Add a staged, non-destructive provider data and imagery reconstruction pilot (`shared/scripts/reconstruct_provider_data.py`) and receipt contract (`shared/schemas/reproducibility-receipt.schema.json`) classifying records as `original`, `provider_reproducible`, `generated`, or `unresolved`, with dry-run default, explicit live-fetch approval guards, item/byte/time/rate bounds, idempotent reuse, and exact-versus-upstream-changed verification reports.
+- Add an explicitly restricted dry-run and offline synthetic-fixture provider reconstruction pilot (`shared/scripts/reconstruct_provider_data.py`) and schema (`shared/schemas/reproducibility-receipt.schema.json`) classifying records as `original`, `provider_reproducible`, `generated`, or `unresolved` with non-overridable original-evidence exclusions, full configured-workspace and exclusive-report protection, isolated temp-dir cleanup, per-output baseline verification (`verified_exact`, `changed_requires_review`, `unverified_staged`, `partial`), strict idempotency without overwrite on invalid receipts, and mandatory schema validation; live upstream execution remains disabled until providers enforce streaming transfer, timeout, and rate bounds.
 
 ### Documentation
 

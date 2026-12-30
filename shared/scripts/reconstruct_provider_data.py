@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Staged, non-destructive reconstruction of provider-reproducible datasets and imagery (#2).
+"""Restricted pilot for non-destructive reconstruction of provider-reproducible data and imagery (#2).
 
-Classifies records into:
-  - original: irreplaceable primary evidence (retained unchanged; never overwritten)
-  - provider_reproducible: public/deterministic provider outputs rebuildable from provenance
-  - generated: derived outputs rebuilt by BookWorks renderers rather than upstream providers
-  - unresolved: incomplete or unverifiable provenance requiring manual review
-
-Defaults to dry-run. Live network fetches require explicit operator approval
-(--execute --approve-live) and enforce item, byte, time, and rate limits.
+Pilot scope and safety boundaries:
+  - Classifies records into: original, provider_reproducible, generated, or unresolved.
+  - Non-replayable evidence/provider rules cannot be overridden by an explicit class.
+  - Protects all configured external asset/artifact workspaces, collection directories,
+    input manifests, and existing report files against overlap or overwrite.
+  - Explicitly restricted to dry-run and offline synthetic-fixture execution: live
+    upstream provider execution is rejected until providers implement enforceable
+    streaming transfer-size, timeout, and rate bounds.
 """
 from __future__ import annotations
 
@@ -18,20 +18,26 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
+import uuid
 
+from jsonschema import Draft202012Validator
 import yaml
 
 ENGINE_ROOT = Path(__file__).resolve().parents[2]
+SCHEMA_PATH = ENGINE_ROOT / "shared" / "schemas" / "reproducibility-receipt.schema.json"
 for candidate in (ENGINE_ROOT / "shared" / "scripts", ENGINE_ROOT / "shared", ENGINE_ROOT):
     if str(candidate) not in sys.path:
         sys.path.insert(0, str(candidate))
 
-from engine_context import collection_root  # noqa: E402
+from asset_workspaces import WorkspaceConfigError, load_asset_roots  # noqa: E402
+from engine_context import collection_root, local_config_path  # noqa: E402
 from providers import (  # noqa: E402
     AcquisitionProvider,
     AcquisitionRequest,
@@ -42,7 +48,7 @@ from providers.base import ProviderSchemaError  # noqa: E402
 
 CLASSIFICATIONS = ("original", "provider_reproducible", "generated", "unresolved")
 
-# Providers whose outputs are irreplaceable private/human evidence, not public rebuilds.
+# Non-replayable providers and primary evidence types (never overridden by explicit class).
 ORIGINAL_PROVIDERS = {"gmail", "manual"}
 ORIGINAL_DOCUMENT_TYPES = {
     "email",
@@ -56,6 +62,7 @@ ORIGINAL_DOCUMENT_TYPES = {
     "personal_record",
     "photograph",
 }
+RESTRICTED_SENSITIVITIES = {"private", "restricted", "confidential"}
 GENERATED_INTAKE_METHODS = {
     "generated_map",
     "build_book.py",
@@ -63,13 +70,58 @@ GENERATED_INTAKE_METHODS = {
     "generate_property_parcel_context_maps.py",
     "publication_cover.py",
 }
+
+# Explicit allowlist of read-only public data/imagery operations eligible for pilot replay.
+ALLOWED_REPLAY_OPERATIONS = {
+    "describe_layer",
+    "query_geometry",
+    "query_bbox",
+    "query_point",
+    "query_radius",
+    "download_features",
+    "download_dataset",
+    "download_raster",
+    "download_document",
+    "download_report",
+    "download_map",
+    "isochrone",
+}
+
+FORBIDDEN_PARAM_KEYS = {
+    "token",
+    "access_token",
+    "refresh_token",
+    "api_key",
+    "apikey",
+    "password",
+    "passwd",
+    "secret",
+    "client_secret",
+    "oauth",
+    "authorization",
+    "cookie",
+    "cookies",
+    "credentials",
+    "private_key",
+}
+PATH_LIKE_PARAM_KEYS = {
+    "path",
+    "file",
+    "filepath",
+    "archive_root",
+    "output_path",
+    "local_path",
+    "destination",
+    "workspace_path",
+}
+
 REPRODUCIBLE_LIMITATIONS = [
-    "Private correspondence, human-curated review worksheets, and original evidence are never reconstructed.",
-    "Upstream public APIs and imagery mosaics can revise records over time; differing valid outputs are classified as upstream_changed rather than exact_match.",
-    "Portals requiring interactive authentication, CAPTCHAs, or proprietary imagery licenses without redistribution rights are excluded from automated reconstruction.",
+    "Restricted pilot: live upstream execution is disabled until providers implement enforceable streaming transfer-byte, timeout, and rate limits.",
+    "Private correspondence, human-curated review worksheets, authenticated sources, and original evidence are never reconstructed.",
+    "Readable outputs whose bytes differ from baseline are marked content_changed / changed_requires_review and require human review; format validity alone does not prove an upstream change is legitimate.",
+    "Portals requiring interactive login, CAPTCHAs, or proprietary imagery without redistribution rights are excluded from automated reconstruction.",
 ]
 
-# Default public attribution guidance by well-known provider prefixes.
 PROVIDER_ATTRIBUTION: dict[str, dict[str, Any]] = {
     "usda-naip": {
         "license": "Public domain (U.S. federal work, USDA FSA NAIP)",
@@ -114,10 +166,30 @@ PROVIDER_ATTRIBUTION: dict[str, dict[str, Any]] = {
 }
 
 SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_RECEIPT_VALIDATOR: Draft202012Validator | None = None
 
 
 class ReconstructionError(RuntimeError):
-    """Fail-closed error for unsafe reconstruction configuration or containment violations."""
+    """Fail-closed error for unsafe reconstruction configuration, scope, or containment violations."""
+
+
+def _receipt_validator() -> Draft202012Validator:
+    global _RECEIPT_VALIDATOR
+    if _RECEIPT_VALIDATOR is None:
+        schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        _RECEIPT_VALIDATOR = Draft202012Validator(schema)
+    return _RECEIPT_VALIDATOR
+
+
+def validate_receipt_schema(receipt: dict[str, Any]) -> None:
+    errors = sorted(
+        _receipt_validator().iter_errors(receipt),
+        key=lambda err: list(err.absolute_path),
+    )
+    if errors:
+        detail = "; ".join(f"{'.'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}" for e in errors[:5])
+        raise ReconstructionError(f"Reproducibility receipt failed schema validation: {detail}")
 
 
 @dataclass(frozen=True)
@@ -156,9 +228,11 @@ class ReconstructionTarget:
     job_id: str | None = None
     source_document_id: str | None = None
     source_uri: str | None = None
-    expected_sha256: str | None = None
-    expected_snapshot: dict[str, Any] | None = None
+    # Mapping of expected output relative path (or filename) -> {sha256, size_bytes?, snapshot?}
+    expected_outputs: dict[str, dict[str, Any]] = field(default_factory=dict)
     rights_and_attribution: dict[str, Any] | None = None
+    privacy_sensitivity: str | None = None
+    document_type: str | None = None
     notes: tuple[str, ...] = ()
     aoi: dict[str, Any] | None = None
 
@@ -197,69 +271,105 @@ def default_attribution(provider_name: str | None, override: dict[str, Any] | No
     return base
 
 
+def validate_replay_parameters(parameters: Any) -> list[str]:
+    """Validate provider parameters against credentials, auth fields, and local path escapes."""
+    if not isinstance(parameters, dict):
+        return ["parameters must be a mapping"]
+    issues: list[str] = []
+
+    def walk(obj: Any, prefix: str = "") -> None:
+        if isinstance(obj, dict):
+            for raw_key, val in obj.items():
+                key = str(raw_key)
+                key_lower = key.lower()
+                dotted = f"{prefix}.{key}" if prefix else key
+                if key_lower in FORBIDDEN_PARAM_KEYS or any(
+                    marker in key_lower for marker in ("token", "secret", "password", "cookie", "oauth", "credential")
+                ):
+                    issues.append(f"parameter {dotted!r} looks like an authentication or secret field")
+                    continue
+                if key_lower in PATH_LIKE_PARAM_KEYS and isinstance(val, str):
+                    if val.startswith(("/", "\\")) or ".." in Path(val.replace("\\", "/")).parts:
+                        issues.append(f"parameter {dotted!r} contains an unsafe absolute or traversal path")
+                walk(val, dotted)
+        elif isinstance(obj, list):
+            for idx, item in enumerate(obj):
+                walk(item, f"{prefix}[{idx}]")
+
+    walk(parameters)
+    return issues
+
+
 def classify_source_record(
     record: dict[str, Any],
     *,
     registered_providers: dict[str, AcquisitionProvider] | None = None,
 ) -> tuple[str, list[str]]:
-    """Classify one catalog record or acquisition job into one of the four canonical classes."""
+    """Classify one catalog record or acquisition job; non-replayable rules cannot be overridden."""
     providers = registered_providers if registered_providers is not None else provider_registry()
     notes: list[str] = []
 
-    explicit = record.get("reproducibility_class") or (record.get("provenance") or {}).get("reproducibility_class")
-    if isinstance(explicit, str) and explicit in CLASSIFICATIONS:
-        notes.append(f"Explicitly classified as {explicit}.")
-        return explicit, notes
-
+    provenance = record.get("provenance") if isinstance(record.get("provenance"), dict) else {}
+    facts = record.get("facts") if isinstance(record.get("facts"), dict) else {}
+    privacy = record.get("privacy") if isinstance(record.get("privacy"), dict) else {}
     record_type = str(record.get("record_type") or "")
+
+    sensitivity = str(privacy.get("sensitivity") or "").strip().lower()
+    doc_type = str(facts.get("document_type") or "").strip().lower()
+    intake_method = str(provenance.get("intake_method") or "").strip()
+    acquired_from = str(provenance.get("acquired_from") or "").strip()
+    explicit = record.get("reproducibility_class") or provenance.get("reproducibility_class")
+
+    # 1. Hard non-replayable exclusions take precedence over any explicit class.
+    provider_name = ""
+    operation = ""
+    parameters: Any = None
     if record_type == "acquisition_job":
         provider_name = str(record.get("provider") or "").strip()
         operation = str(record.get("operation") or "").strip()
         parameters = record.get("parameters")
-        if provider_name in ORIGINAL_PROVIDERS:
-            notes.append(f"Provider '{provider_name}' captures irreplaceable original/manual evidence.")
-            return "original", notes
-        provider = providers.get(provider_name)
-        if provider is None:
-            notes.append(f"Unknown or retired provider '{provider_name}'.")
-            return "unresolved", notes
-        if operation not in provider.supported_operations:
-            notes.append(f"Operation '{operation}' is not supported by provider '{provider_name}'.")
-            return "unresolved", notes
-        if not isinstance(parameters, dict):
-            notes.append("Acquisition job parameters are missing or invalid.")
-            return "unresolved", notes
-        notes.append(f"Replayable via registered provider '{provider_name}.{operation}'.")
-        return "provider_reproducible", notes
+    else:
+        replay = provenance.get("acquisition") if isinstance(provenance.get("acquisition"), dict) else None
+        if replay:
+            provider_name = str(replay.get("provider") or acquired_from or "").strip()
+            operation = str(replay.get("operation") or "").strip()
+            parameters = replay.get("parameters")
 
-    provenance = record.get("provenance") if isinstance(record.get("provenance"), dict) else {}
-    facts = record.get("facts") if isinstance(record.get("facts"), dict) else {}
-    intake_method = str(provenance.get("intake_method") or "").strip()
-    doc_type = str(facts.get("document_type") or "").strip().lower()
-    acquired_from = str(provenance.get("acquired_from") or "").strip()
+    if provider_name in ORIGINAL_PROVIDERS or acquired_from in ORIGINAL_PROVIDERS or doc_type in ORIGINAL_DOCUMENT_TYPES:
+        notes.append("Primary/original evidence or non-replayable provider; retain unchanged (cannot override).")
+        return "original", notes
+
+    if sensitivity in RESTRICTED_SENSITIVITIES:
+        notes.append(f"Privacy sensitivity {sensitivity!r} excludes automated public provider replay.")
+        return "original" if doc_type else "unresolved", notes
 
     if intake_method in GENERATED_INTAKE_METHODS or doc_type in {"generated_map", "generated_output"}:
         notes.append(f"Derived engine output (intake_method={intake_method or 'generated'}).")
         return "generated", notes
 
-    if doc_type in ORIGINAL_DOCUMENT_TYPES or acquired_from in ORIGINAL_PROVIDERS:
-        notes.append("Primary source evidence; retain unchanged.")
-        return "original", notes
+    # Allow explicit non-replayable classifications ('original', 'generated', 'unresolved').
+    if isinstance(explicit, str) and explicit in {"original", "generated", "unresolved"}:
+        notes.append(f"Explicitly classified as {explicit}.")
+        return explicit, notes
 
-    replay = provenance.get("acquisition") if isinstance(provenance.get("acquisition"), dict) else None
-    if replay:
-        provider_name = str(replay.get("provider") or acquired_from or "").strip()
-        operation = str(replay.get("operation") or "").strip()
-        parameters = replay.get("parameters")
-        if provider_name in ORIGINAL_PROVIDERS:
-            notes.append(f"Provider '{provider_name}' represents original evidence.")
-            return "original", notes
+    # 2. Evaluate eligibility for provider_reproducible strictly against allowlist + registry + parameters.
+    if provider_name:
         provider = providers.get(provider_name)
-        if provider is not None and operation in provider.supported_operations and isinstance(parameters, dict):
-            notes.append(f"Replayable from provenance via '{provider_name}.{operation}'.")
-            return "provider_reproducible", notes
-        notes.append("Acquisition provenance is incomplete or references an unavailable provider/operation.")
-        return "unresolved", notes
+        if provider is None:
+            notes.append(f"Unknown or retired provider '{provider_name}'.")
+            return "unresolved", notes
+        if operation not in ALLOWED_REPLAY_OPERATIONS:
+            notes.append(f"Operation '{operation}' is not in the approved public replay allowlist.")
+            return "unresolved", notes
+        if operation not in provider.supported_operations:
+            notes.append(f"Operation '{operation}' is not supported by provider '{provider_name}'.")
+            return "unresolved", notes
+        param_issues = validate_replay_parameters(parameters)
+        if param_issues:
+            notes.append("Invalid replay parameters: " + "; ".join(param_issues))
+            return "unresolved", notes
+        notes.append(f"Replayable via approved public provider operation '{provider_name}.{operation}'.")
+        return "provider_reproducible", notes
 
     if acquired_from in providers and acquired_from not in ORIGINAL_PROVIDERS:
         notes.append(
@@ -271,6 +381,28 @@ def classify_source_record(
     return "unresolved", notes
 
 
+def _baseline_outputs_from_artifacts(artifacts: Any) -> dict[str, dict[str, Any]]:
+    expected: dict[str, dict[str, Any]] = {}
+    if not isinstance(artifacts, list):
+        return expected
+    for idx, item in enumerate(artifacts, start=1):
+        if not isinstance(item, dict):
+            continue
+        raw_name = item.get("relative_path") or item.get("original_filename") or item.get("path") or item.get("uri")
+        if isinstance(raw_name, str) and raw_name.strip():
+            key = Path(raw_name.strip()).name
+        else:
+            key = f"artifact-{idx}"
+        sha = item.get("sha256")
+        size = item.get("size_bytes")
+        entry: dict[str, Any] = {
+            "sha256": str(sha).lower() if isinstance(sha, str) and SHA256_RE.fullmatch(sha.strip().lower()) else None,
+            "size_bytes": size if isinstance(size, int) and size >= 0 else None,
+        }
+        expected[key] = entry
+    return expected
+
+
 def target_from_job(
     job: dict[str, Any],
     *,
@@ -280,8 +412,8 @@ def target_from_job(
     job_id = str(job.get("id") or "unnamed-job")
     artifacts = job.get("artifacts") if isinstance(job.get("artifacts"), list) else []
     first_artifact = artifacts[0] if artifacts and isinstance(artifacts[0], dict) else {}
-    expected_sha = first_artifact.get("sha256")
     source_uri = first_artifact.get("uri") or first_artifact.get("path")
+    privacy = job.get("privacy") if isinstance(job.get("privacy"), dict) else {}
     return ReconstructionTarget(
         record_id=job_id,
         classification=classification,
@@ -290,33 +422,133 @@ def target_from_job(
         parameters=dict(job.get("parameters") or {}) if isinstance(job.get("parameters"), dict) else {},
         job_id=job_id,
         source_uri=str(source_uri) if isinstance(source_uri, str) else None,
-        expected_sha256=str(expected_sha).lower() if isinstance(expected_sha, str) and len(expected_sha) == 64 else None,
+        expected_outputs=_baseline_outputs_from_artifacts(artifacts),
         rights_and_attribution=(
             job.get("rights_and_attribution") if isinstance(job.get("rights_and_attribution"), dict) else None
         ),
+        privacy_sensitivity=str(privacy.get("sensitivity") or "") or None,
         notes=tuple(notes),
     )
+
+
+def discover_protected_roots(
+    collection_dir: Path,
+    *,
+    config_path: Path | None = None,
+    input_paths: Iterable[Path] = (),
+) -> list[Path]:
+    """Collect every configured external workspace, artifact root, collection dir, and input path."""
+    protected: list[Path] = []
+    base = collection_dir.expanduser().resolve(strict=False)
+    for rel in ("archive", "sources", "catalogs", "publications", "research"):
+        protected.append(base / rel)
+
+    cfg = config_path or local_config_path(base)
+    if cfg.is_file():
+        try:
+            asset_roots = load_asset_roots(cfg)
+            protected.extend(asset_roots.values())
+        except WorkspaceConfigError as exc:
+            raise ReconstructionError(f"Unable to load asset_roots from {cfg}: {exc}") from exc
+        try:
+            data = yaml.safe_load(cfg.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as exc:
+            raise ReconstructionError(f"Unable to read local config {cfg}: {exc}") from exc
+        if isinstance(data, dict):
+            if isinstance(data.get("artifact_root"), str) and data["artifact_root"].strip():
+                protected.append(Path(data["artifact_root"]).expanduser())
+            if isinstance(data.get("artifact_roots"), dict):
+                for raw in data["artifact_roots"].values():
+                    if isinstance(raw, str) and raw.strip():
+                        protected.append(Path(raw).expanduser())
+            if isinstance(data.get("artifact_fallback_roots"), list):
+                for raw in data["artifact_fallback_roots"]:
+                    if isinstance(raw, str) and raw.strip():
+                        protected.append(Path(raw).expanduser())
+
+    for item in input_paths:
+        protected.append(Path(item).expanduser())
+
+    unique: list[Path] = []
+    seen: set[Path] = set()
+    for path in protected:
+        resolved = path.resolve(strict=False)
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(resolved)
+    return unique
+
+
+def _paths_overlap(a: Path, b: Path) -> bool:
+    ra = a.expanduser().resolve(strict=False)
+    rb = b.expanduser().resolve(strict=False)
+    for child, parent in ((ra, rb), (rb, ra)):
+        try:
+            child.relative_to(parent)
+            return True
+        except ValueError:
+            continue
+    return False
 
 
 def ensure_safe_staging_root(
     staging_root: Path,
     *,
-    protected_roots: list[Path] | tuple[Path, ...] = (),
+    protected_roots: Iterable[Path] = (),
 ) -> Path:
-    resolved_staging = staging_root.expanduser().resolve(strict=False)
-    for protected in protected_roots:
-        resolved_protected = protected.expanduser().resolve(strict=False)
-        # Refuse if staging_root is inside a protected root OR contains a protected root.
-        for child, parent in ((resolved_staging, resolved_protected), (resolved_protected, resolved_staging)):
-            try:
-                child.relative_to(parent)
-            except ValueError:
-                continue
+    raw = staging_root.expanduser()
+    resolved_staging = raw.resolve(strict=False)
+    # Check both the final resolved target and any intermediate symlinked parent component.
+    resolved_protected = [Path(p).expanduser().resolve(strict=False) for p in protected_roots]
+    for protected in resolved_protected:
+        if _paths_overlap(resolved_staging, protected):
             raise ReconstructionError(
-                f"Staging root {resolved_staging} overlaps protected source archive {resolved_protected}; "
-                "reconstruct into a dedicated empty staging workspace only."
+                f"Staging root {resolved_staging} overlaps protected path {protected}; "
+                "reconstruct into a dedicated isolated staging workspace only."
             )
     return resolved_staging
+
+
+def validate_report_path(
+    report_path: Path,
+    *,
+    protected_roots: Iterable[Path] = (),
+) -> Path:
+    """Validate that a report output path is non-destructive and outside all protected roots."""
+    raw = report_path.expanduser()
+    if os.path.lexists(raw) or raw.exists():
+        raise ReconstructionError(
+            f"Refusing to overwrite existing report path {raw}; provide a new, nonexistent file path."
+        )
+    resolved = raw.resolve(strict=False)
+    if os.path.lexists(resolved) or resolved.exists():
+        raise ReconstructionError(
+            f"Refusing to overwrite existing report path {resolved}; provide a new, nonexistent file path."
+        )
+    for protected in protected_roots:
+        if _paths_overlap(resolved, Path(protected)):
+            raise ReconstructionError(
+                f"Report path {resolved} overlaps protected path {Path(protected).expanduser().resolve(strict=False)}."
+            )
+    return resolved
+
+
+def write_report_exclusive(report_path: Path, report: dict[str, Any], *, protected_roots: Iterable[Path] = ()) -> Path:
+    resolved = validate_report_path(report_path, protected_roots=protected_roots)
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    # Re-verify parent resolution after mkdir against symlinks.
+    validate_report_path(resolved, protected_roots=protected_roots)
+    body = (
+        json.dumps(report, indent=2)
+        if resolved.suffix.lower() == ".json"
+        else yaml.safe_dump(report, sort_keys=False, allow_unicode=True)
+    )
+    try:
+        with resolved.open("x", encoding="utf-8") as handle:
+            handle.write(body)
+    except FileExistsError as exc:
+        raise ReconstructionError(f"Refusing to overwrite existing report path: {resolved}") from exc
+    return resolved
 
 
 def _ensure_within(candidate: Path, boundary: Path) -> Path:
@@ -326,25 +558,55 @@ def _ensure_within(candidate: Path, boundary: Path) -> Path:
         resolved.relative_to(resolved_boundary)
     except ValueError as exc:
         raise ReconstructionError(
-            f"Provider output path escapes staging boundary ({resolved_boundary}): {candidate}"
+            f"Path escapes staging boundary ({resolved_boundary}): {candidate}"
         ) from exc
     return resolved
+
+
+def _normalize_baseline_map(expected_outputs: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    normalized: dict[str, dict[str, Any]] = {}
+    for key, info in sorted(expected_outputs.items()):
+        if not isinstance(info, dict):
+            continue
+        sha = info.get("sha256")
+        size = info.get("size_bytes")
+        normalized[str(key)] = {
+            "sha256": str(sha).lower() if isinstance(sha, str) and SHA256_RE.fullmatch(sha.strip().lower()) else None,
+            "size_bytes": size if isinstance(size, int) and size >= 0 else None,
+        }
+    return normalized
+
+
+def _match_baseline_key(
+    rel_path: str,
+    expected_outputs: dict[str, dict[str, Any]],
+    matched_keys: set[str],
+) -> tuple[str | None, dict[str, Any] | None]:
+    if rel_path in expected_outputs and rel_path not in matched_keys:
+        return rel_path, expected_outputs[rel_path]
+    basename = Path(rel_path).name
+    if basename in expected_outputs and basename not in matched_keys:
+        return basename, expected_outputs[basename]
+    return None, None
 
 
 def _compare_output(
     path: Path,
     *,
-    expected_sha256: str | None,
-    expected_snapshot: dict[str, Any] | None = None,
+    baseline: dict[str, Any] | None,
 ) -> tuple[str, str | None]:
-    """Compare one reconstructed artifact against its baseline identity."""
+    """Compare one staged output against its own baseline entry."""
     actual_sha = sha256_file(path)
-    if not expected_sha256:
-        return "new_output", None
-    if actual_sha == expected_sha256.lower():
+    actual_size = path.stat().st_size
+    if not baseline or not baseline.get("sha256"):
+        return "unverified_new", "No baseline SHA-256 recorded for this output."
+
+    expected_sha = str(baseline["sha256"]).lower()
+    expected_size = baseline.get("size_bytes")
+    if actual_sha == expected_sha and (expected_size is None or actual_size == expected_size):
         return "exact_match", None
 
-    # Distinguish legitimate upstream changes from unreadable/corrupt output.
+    # Validate format so corrupt/unreadable outputs fail closed rather than looking like content changes.
     suffix = path.suffix.lower()
     raw = path.read_bytes()
     if suffix == ".json":
@@ -352,75 +614,160 @@ def _compare_output(
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ProviderSchemaError(f"Reconstructed JSON artifact {path.name} is unreadable: {exc}") from exc
-        if expected_snapshot is not None and isinstance(parsed, dict):
+        snapshot = baseline.get("snapshot")
+        if isinstance(snapshot, dict) and isinstance(parsed, dict):
             changed_keys = sorted(
-                key
-                for key in set(expected_snapshot) | set(parsed)
-                if expected_snapshot.get(key) != parsed.get(key)
+                k for k in set(snapshot) | set(parsed) if snapshot.get(k) != parsed.get(k)
             )
-            return "upstream_changed", f"JSON digest changed; differing top-level keys: {', '.join(changed_keys) or 'nested'}"
-        return "upstream_changed", "Valid JSON payload with updated upstream digest"
+            return (
+                "content_changed",
+                f"Readable JSON bytes differ from baseline (top-level keys: {', '.join(changed_keys) or 'nested'}); requires human review.",
+            )
+        return "content_changed", "Readable JSON bytes differ from baseline; requires human review."
 
     if suffix == ".png":
         if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
             raise ProviderSchemaError(f"Reconstructed PNG imagery {path.name} failed signature verification")
-        return "upstream_changed", f"Valid PNG imagery ({len(raw)} bytes) with updated upstream digest"
+        return "content_changed", f"Readable PNG bytes ({len(raw)} bytes) differ from baseline; requires human review."
 
     if suffix in {".tif", ".tiff"}:
         if not (raw.startswith(b"II*\x00") or raw.startswith(b"MM\x00*")):
             raise ProviderSchemaError(f"Reconstructed TIFF imagery {path.name} failed signature verification")
-        return "upstream_changed", f"Valid TIFF imagery ({len(raw)} bytes) with updated upstream digest"
+        return "content_changed", f"Readable TIFF bytes ({len(raw)} bytes) differ from baseline; requires human review."
 
-    return "upstream_changed", f"Output digest changed ({len(raw)} bytes)"
+    return "content_changed", f"Output bytes ({len(raw)} bytes) differ from baseline; requires human review."
 
 
-def _load_existing_idempotent_receipt(
+def _check_existing_staging_state(
     receipt_path: Path,
     target_dir: Path,
     *,
-    expected_provider: str | None,
-    expected_operation: str | None,
+    expected_provider: str,
+    expected_provider_version: str,
+    expected_operation: str,
     expected_parameters: dict[str, Any],
-) -> dict[str, Any] | None:
+    expected_baseline: dict[str, dict[str, Any]],
+) -> tuple[str, dict[str, Any] | None, str | None]:
+    """Inspect existing staging files/receipt.
+
+    Returns ``("absent", None, None)``, ``("reuse", receipt, None)``, or
+    ``("invalid", None, reason)`` — refusing to overwrite pre-existing invalid state.
+    """
+    has_receipt = os.path.lexists(receipt_path)
+    has_dir = os.path.lexists(target_dir)
+    if not has_receipt and not has_dir:
+        return "absent", None, None
+    if has_dir and not has_receipt:
+        return "invalid", None, "Existing staging directory has no reproducibility receipt; refusing to overwrite."
     if not receipt_path.is_file():
-        return None
+        return "invalid", None, "Existing receipt path is not a regular file; refusing to overwrite."
+
     try:
         existing = yaml.safe_load(receipt_path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        return None
-    if not isinstance(existing, dict) or existing.get("record_type") != "reproducibility_receipt":
-        return None
-    if existing.get("reproducibility_status") not in {"verified_exact", "upstream_changed"}:
-        return None
+    except (OSError, yaml.YAMLError) as exc:
+        return "invalid", None, f"Existing receipt is unreadable ({exc}); refusing to overwrite."
+    if not isinstance(existing, dict):
+        return "invalid", None, "Existing receipt is not a YAML mapping; refusing to overwrite."
+
+    try:
+        validate_receipt_schema(existing)
+    except ReconstructionError as exc:
+        return "invalid", None, f"Existing receipt failed schema validation ({exc}); refusing to overwrite."
+
+    if existing.get("reproducibility_status") not in {"verified_exact", "changed_requires_review", "unverified_staged"}:
+        return (
+            "invalid",
+            None,
+            f"Existing receipt has non-reusable status {existing.get('reproducibility_status')!r}; refusing to overwrite.",
+        )
+
+    existing_baseline = (existing.get("provenance") or {}).get("baseline_outputs")
     if (
         existing.get("provider") != expected_provider
+        or existing.get("provider_version") != expected_provider_version
         or existing.get("operation") != expected_operation
         or existing.get("parameters") != expected_parameters
+        or existing_baseline != expected_baseline
     ):
-        return None
-    outputs = existing.get("outputs")
-    if not isinstance(outputs, list) or not outputs:
-        return None
+        return (
+            "invalid",
+            None,
+            "Existing receipt metadata/provider_version/parameters/baseline differ from current target; refusing to overwrite.",
+        )
+
+    if not target_dir.is_dir():
+        return "invalid", None, "Existing receipt has no matching staging directory; refusing to overwrite."
+
+    outputs = existing.get("outputs") or []
+    recorded_files: set[Path] = set()
     for output in outputs:
-        if not isinstance(output, dict):
-            return None
+        if output.get("comparison_status") == "missing_expected":
+            return "invalid", None, "Existing receipt recorded missing outputs; refusing to reuse."
         rel = output.get("relative_path")
         expected_sha = output.get("sha256")
-        if not isinstance(rel, str) or not isinstance(expected_sha, str):
-            return None
+        expected_size = output.get("size_bytes")
+        if not isinstance(rel, str) or not isinstance(expected_sha, str) or not isinstance(expected_size, int):
+            return "invalid", None, "Existing receipt output metadata is incomplete; refusing to overwrite."
         candidate = _ensure_within(target_dir / rel, target_dir)
-        if not candidate.is_file() or sha256_file(candidate) != expected_sha:
-            return None
-    return existing
+        if not candidate.is_file():
+            return "invalid", None, f"Existing staged output {rel!r} is missing; refusing to overwrite."
+        if candidate.stat().st_size != expected_size or sha256_file(candidate) != expected_sha:
+            return "invalid", None, f"Existing staged output {rel!r} fails integrity verification; refusing to overwrite."
+        recorded_files.add(candidate.resolve())
+
+    # Reject unexpected extra files inside target_dir.
+    actual_files = {p.resolve() for p in target_dir.rglob("*") if p.is_file()}
+    if actual_files != recorded_files:
+        return "invalid", None, "Existing staging directory contains unexpected files; refusing to overwrite."
+
+    return "reuse", existing, None
+
+
+def _finalize_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
+    validate_receipt_schema(receipt)
+    return receipt
+
+
+def _enforce_target_eligibility(
+    target: ReconstructionTarget,
+    registry: dict[str, AcquisitionProvider],
+) -> tuple[str, list[str]]:
+    """Defense-in-depth classification check inside reconstruct_stage."""
+    notes = list(target.notes)
+    if (
+        (target.provider or "") in ORIGINAL_PROVIDERS
+        or (target.document_type or "").lower() in ORIGINAL_DOCUMENT_TYPES
+    ):
+        notes.append("Enforced non-replayable original evidence rule.")
+        return "original", notes
+    if (target.privacy_sensitivity or "").lower() in RESTRICTED_SENSITIVITIES:
+        notes.append("Restricted sensitivity cannot be replayed via public providers.")
+        return "unresolved", notes
+    if target.classification != "provider_reproducible":
+        return target.classification, notes
+    if not target.provider or target.provider not in registry:
+        notes.append(f"Provider {target.provider!r} is not registered.")
+        return "unresolved", notes
+    provider = registry[target.provider]
+    if not target.operation or target.operation not in ALLOWED_REPLAY_OPERATIONS:
+        notes.append(f"Operation {target.operation!r} is not allowed for replay.")
+        return "unresolved", notes
+    if target.operation not in provider.supported_operations:
+        notes.append(f"Operation {target.operation!r} is not supported by {provider.name!r}.")
+        return "unresolved", notes
+    param_issues = validate_replay_parameters(target.parameters)
+    if param_issues:
+        notes.append("Rejected unsafe parameters: " + "; ".join(param_issues))
+        return "unresolved", notes
+    return "provider_reproducible", notes
 
 
 def reconstruct_stage(
     targets: list[ReconstructionTarget],
     *,
     staging_root: Path,
-    protected_roots: list[Path] | tuple[Path, ...] = (),
+    protected_roots: Iterable[Path] = (),
     execute: bool = False,
-    approve_live: bool = False,
     bounds: ExecutionBounds | None = None,
     providers: dict[str, AcquisitionProvider] | None = None,
     synthetic_mode: bool = False,
@@ -428,124 +775,110 @@ def reconstruct_stage(
     monotonic_fn: Callable[[], float] = time.monotonic,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Run a bounded, non-destructive staged reconstruction pilot and return a verification report."""
+    """Run the restricted non-destructive reconstruction pilot and return a verification report.
+
+    Live upstream execution (``execute=True`` without ``synthetic_mode=True``) is
+    explicitly rejected until upstream providers implement enforceable streaming
+    transfer-byte, timeout, and rate bounds.
+    """
     active_bounds = bounds or ExecutionBounds()
     active_bounds.validate()
     resolved_staging = ensure_safe_staging_root(staging_root, protected_roots=protected_roots)
 
-    if execute and not synthetic_mode and not approve_live:
+    if execute and not synthetic_mode:
         raise ReconstructionError(
-            "Live provider reconstruction requires explicit operator approval (--execute --approve-live). "
-            "Run dry-run first without --execute."
+            "Live upstream provider reconstruction is disabled in this restricted pilot: "
+            "existing providers do not yet enforce streaming transfer-byte, timeout, and rate bounds. "
+            "Run in dry-run mode or with offline synthetic fixtures."
         )
 
     registry = providers if providers is not None else provider_registry()
     clock = now_factory or (lambda: datetime.now(timezone.utc))
-    mode = "dry_run" if not execute else ("synthetic_fixture" if synthetic_mode else "live_approved")
+    mode = "dry_run" if not execute else "synthetic_fixture"
 
     started_at = monotonic_fn()
     receipts: list[dict[str, Any]] = []
     processed_reproducible = 0
     total_bytes_written = 0
-    live_calls_made = 0
+    attempted_calls = 0
 
     for target in targets:
         if not SAFE_ID_RE.fullmatch(target.record_id):
             raise ReconstructionError(f"Unsafe reconstruction record_id: {target.record_id!r}")
 
         item_start = monotonic_fn()
+        effective_class, effective_notes = _enforce_target_eligibility(target, registry)
         attribution = default_attribution(target.provider, target.rights_and_attribution)
+        baseline_map = _normalize_baseline_map(target.expected_outputs)
         base_provenance = {
             "job_id": target.job_id,
             "source_document_id": target.source_document_id,
             "source_uri": target.source_uri,
-            "original_sha256": target.expected_sha256,
-            "notes": list(target.notes),
+            "baseline_outputs": baseline_map,
+            "notes": effective_notes,
         }
 
-        if target.classification != "provider_reproducible":
-            status = "unresolved" if target.classification == "unresolved" else "skipped_non_reproducible"
+        if effective_class != "provider_reproducible":
+            status = "unresolved" if effective_class == "unresolved" else "skipped_non_reproducible"
             receipts.append(
-                {
-                    "record_type": "reproducibility_receipt",
-                    "receipt_version": "1",
-                    "record_id": target.record_id,
-                    "classification": target.classification,
-                    "reproducibility_status": status,
-                    "provider": target.provider,
-                    "provider_version": None,
-                    "operation": target.operation,
-                    "parameters": dict(target.parameters),
-                    "provenance": base_provenance,
-                    "retrieval": {
-                        "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
-                        "mode": mode,
-                        "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
-                        "idempotent_reuse": False,
-                        "limits": active_bounds.as_dict(),
-                    },
-                    "rights_and_attribution": attribution,
-                    "outputs": [],
-                    "error": None,
-                    "limitations": list(REPRODUCIBLE_LIMITATIONS),
-                }
+                _finalize_receipt(
+                    {
+                        "record_type": "reproducibility_receipt",
+                        "receipt_version": "1",
+                        "record_id": target.record_id,
+                        "classification": effective_class,
+                        "reproducibility_status": status,
+                        "provider": target.provider,
+                        "provider_version": None,
+                        "operation": target.operation,
+                        "parameters": dict(target.parameters),
+                        "provenance": base_provenance,
+                        "retrieval": {
+                            "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
+                            "mode": mode,
+                            "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
+                            "idempotent_reuse": False,
+                            "limits": active_bounds.as_dict(),
+                        },
+                        "rights_and_attribution": attribution,
+                        "outputs": [],
+                        "error": None,
+                        "limitations": list(REPRODUCIBLE_LIMITATIONS),
+                    }
+                )
             )
             continue
+
+        provider = registry[target.provider or ""]
+        assert target.operation is not None
 
         if processed_reproducible >= active_bounds.max_items:
             receipts.append(
-                {
-                    "record_type": "reproducibility_receipt",
-                    "receipt_version": "1",
-                    "record_id": target.record_id,
-                    "classification": target.classification,
-                    "reproducibility_status": "failed",
-                    "provider": target.provider,
-                    "provider_version": None,
-                    "operation": target.operation,
-                    "parameters": dict(target.parameters),
-                    "provenance": base_provenance,
-                    "retrieval": {
-                        "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
-                        "mode": mode,
-                        "elapsed_seconds": 0.0,
-                        "idempotent_reuse": False,
-                        "limits": active_bounds.as_dict(),
-                    },
-                    "rights_and_attribution": attribution,
-                    "outputs": [],
-                    "error": f"item limit reached (max_items={active_bounds.max_items})",
-                    "limitations": list(REPRODUCIBLE_LIMITATIONS),
-                }
-            )
-            continue
-
-        provider = registry.get(target.provider or "")
-        if provider is None or not target.operation or target.operation not in provider.supported_operations:
-            receipts.append(
-                {
-                    "record_type": "reproducibility_receipt",
-                    "receipt_version": "1",
-                    "record_id": target.record_id,
-                    "classification": "unresolved",
-                    "reproducibility_status": "unresolved",
-                    "provider": target.provider,
-                    "provider_version": None,
-                    "operation": target.operation,
-                    "parameters": dict(target.parameters),
-                    "provenance": base_provenance,
-                    "retrieval": {
-                        "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
-                        "mode": mode,
-                        "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
-                        "idempotent_reuse": False,
-                        "limits": active_bounds.as_dict(),
-                    },
-                    "rights_and_attribution": attribution,
-                    "outputs": [],
-                    "error": f"provider/operation unavailable: {target.provider}.{target.operation}",
-                    "limitations": list(REPRODUCIBLE_LIMITATIONS),
-                }
+                _finalize_receipt(
+                    {
+                        "record_type": "reproducibility_receipt",
+                        "receipt_version": "1",
+                        "record_id": target.record_id,
+                        "classification": effective_class,
+                        "reproducibility_status": "failed",
+                        "provider": provider.name,
+                        "provider_version": provider.version,
+                        "operation": target.operation,
+                        "parameters": dict(target.parameters),
+                        "provenance": base_provenance,
+                        "retrieval": {
+                            "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
+                            "mode": mode,
+                            "elapsed_seconds": 0.0,
+                            "idempotent_reuse": False,
+                            "limits": active_bounds.as_dict(),
+                        },
+                        "rights_and_attribution": attribution,
+                        "outputs": [],
+                        "error": f"item limit reached (max_items={active_bounds.max_items})",
+                        "limitations": list(REPRODUCIBLE_LIMITATIONS),
+                    }
+                )
             )
             continue
 
@@ -553,12 +886,218 @@ def reconstruct_stage(
 
         if not execute:
             receipts.append(
+                _finalize_receipt(
+                    {
+                        "record_type": "reproducibility_receipt",
+                        "receipt_version": "1",
+                        "record_id": target.record_id,
+                        "classification": effective_class,
+                        "reproducibility_status": "dry_run_planned",
+                        "provider": provider.name,
+                        "provider_version": provider.version,
+                        "operation": target.operation,
+                        "parameters": dict(target.parameters),
+                        "provenance": base_provenance,
+                        "retrieval": {
+                            "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
+                            "mode": "dry_run",
+                            "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
+                            "idempotent_reuse": False,
+                            "limits": active_bounds.as_dict(),
+                        },
+                        "rights_and_attribution": attribution,
+                        "outputs": [],
+                        "error": None,
+                        "limitations": list(REPRODUCIBLE_LIMITATIONS),
+                    }
+                )
+            )
+            continue
+
+        target_dir = _ensure_within(resolved_staging / "work" / target.record_id, resolved_staging)
+        receipts_dir = _ensure_within(resolved_staging / "receipts", resolved_staging)
+        receipt_path = _ensure_within(receipts_dir / f"{target.record_id}.yml", receipts_dir)
+
+        # Inspect existing staging state: strictly reuse verified receipts, NEVER overwrite invalid state.
+        state, existing_receipt, invalid_reason = _check_existing_staging_state(
+            receipt_path,
+            target_dir,
+            expected_provider=provider.name,
+            expected_provider_version=provider.version,
+            expected_operation=target.operation,
+            expected_parameters=dict(target.parameters),
+            expected_baseline=baseline_map,
+        )
+        if state == "reuse" and existing_receipt is not None:
+            reused = dict(existing_receipt)
+            reused_retrieval = dict(reused.get("retrieval") or {})
+            reused_retrieval["idempotent_reuse"] = True
+            reused["retrieval"] = reused_retrieval
+            receipts.append(_finalize_receipt(reused))
+            continue
+        if state == "invalid":
+            receipts.append(
+                _finalize_receipt(
+                    {
+                        "record_type": "reproducibility_receipt",
+                        "receipt_version": "1",
+                        "record_id": target.record_id,
+                        "classification": effective_class,
+                        "reproducibility_status": "failed",
+                        "provider": provider.name,
+                        "provider_version": provider.version,
+                        "operation": target.operation,
+                        "parameters": dict(target.parameters),
+                        "provenance": base_provenance,
+                        "retrieval": {
+                            "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
+                            "mode": mode,
+                            "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
+                            "idempotent_reuse": False,
+                            "limits": active_bounds.as_dict(),
+                        },
+                        "rights_and_attribution": attribution,
+                        "outputs": [],
+                        "error": invalid_reason,
+                        "limitations": list(REPRODUCIBLE_LIMITATIONS),
+                    }
+                )
+            )
+            continue
+
+        # Check time budget before dispatch.
+        if (monotonic_fn() - started_at) > active_bounds.max_seconds:
+            receipts.append(
+                _finalize_receipt(
+                    {
+                        "record_type": "reproducibility_receipt",
+                        "receipt_version": "1",
+                        "record_id": target.record_id,
+                        "classification": effective_class,
+                        "reproducibility_status": "failed",
+                        "provider": provider.name,
+                        "provider_version": provider.version,
+                        "operation": target.operation,
+                        "parameters": dict(target.parameters),
+                        "provenance": base_provenance,
+                        "retrieval": {
+                            "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
+                            "mode": mode,
+                            "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
+                            "idempotent_reuse": False,
+                            "limits": active_bounds.as_dict(),
+                        },
+                        "rights_and_attribution": attribution,
+                        "outputs": [],
+                        "error": f"time budget exceeded (max_seconds={active_bounds.max_seconds})",
+                        "limitations": list(REPRODUCIBLE_LIMITATIONS),
+                    }
+                )
+            )
+            continue
+
+        # Space EVERY attempted provider call (including after failed calls).
+        if attempted_calls > 0 and active_bounds.min_interval_seconds > 0:
+            sleep_fn(active_bounds.min_interval_seconds)
+
+        # Stage into isolated temporary directory; clean up completely on any failure.
+        tmp_parent = _ensure_within(resolved_staging / ".tmp", resolved_staging)
+        tmp_dir = _ensure_within(tmp_parent / f"{target.record_id}-{uuid.uuid4().hex[:8]}", tmp_parent)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+
+        request = AcquisitionRequest(
+            job_id=target.job_id or target.record_id,
+            provider=provider.name,
+            operation=target.operation,
+            parameters=dict(target.parameters),
+            archive_root=tmp_dir,
+            dry_run=False,
+            aoi=target.aoi,
+        )
+        try:
+            attempted_calls += 1
+            result = provider.execute(request)
+
+            if (monotonic_fn() - started_at) > active_bounds.max_seconds:
+                raise ProviderError(f"time budget exceeded after execution (max_seconds={active_bounds.max_seconds})")
+
+            if result.status not in {"completed", "partial"}:
+                raise ProviderError(f"provider returned non-completed status: {result.status} ({result.message})")
+
+            # Enforce byte cap across ALL files written inside tmp_dir (not just reported artifacts).
+            dir_bytes = sum(p.stat().st_size for p in tmp_dir.rglob("*") if p.is_file())
+            if total_bytes_written + dir_bytes > active_bounds.max_bytes:
+                raise ProviderError(f"byte limit exceeded (max_bytes={active_bounds.max_bytes})")
+
+            outputs: list[dict[str, Any]] = []
+            matched_baseline_keys: set[str] = set()
+            for artifact in result.artifacts:
+                safe_artifact = _ensure_within(Path(artifact), tmp_dir)
+                if not safe_artifact.is_file():
+                    raise ProviderError(f"provider reported non-file artifact: {artifact}")
+                rel_path = safe_artifact.relative_to(tmp_dir).as_posix()
+                b_key, baseline_entry = _match_baseline_key(
+                    rel_path, target.expected_outputs, matched_baseline_keys
+                )
+                if b_key is not None:
+                    matched_baseline_keys.add(b_key)
+                comparison, diff_summary = _compare_output(safe_artifact, baseline=baseline_entry)
+                media_type = mimetypes.guess_type(safe_artifact.name)[0] or "application/octet-stream"
+                outputs.append(
+                    {
+                        "relative_path": rel_path,
+                        "sha256": sha256_file(safe_artifact),
+                        "size_bytes": safe_artifact.stat().st_size,
+                        "media_type": media_type,
+                        "comparison_status": comparison,
+                        "expected_sha256": baseline_entry.get("sha256") if baseline_entry else None,
+                        "expected_size_bytes": baseline_entry.get("size_bytes") if baseline_entry else None,
+                        "diff_summary": diff_summary,
+                    }
+                )
+
+            if not outputs:
+                raise ProviderError("provider completed without producing any artifacts")
+
+            # Record any declared baseline outputs that were NOT produced.
+            for missing_key in sorted(set(target.expected_outputs) - matched_baseline_keys):
+                entry = target.expected_outputs[missing_key]
+                outputs.append(
+                    {
+                        "relative_path": missing_key,
+                        "sha256": None,
+                        "size_bytes": None,
+                        "media_type": mimetypes.guess_type(missing_key)[0] or "application/octet-stream",
+                        "comparison_status": "missing_expected",
+                        "expected_sha256": entry.get("sha256") if isinstance(entry, dict) else None,
+                        "expected_size_bytes": entry.get("size_bytes") if isinstance(entry, dict) else None,
+                        "diff_summary": "Expected baseline output was not produced.",
+                    }
+                )
+
+            statuses = {item["comparison_status"] for item in outputs}
+            if "missing_expected" in statuses:
+                repro_status = "partial"
+            elif statuses == {"exact_match"} and bool(baseline_map):
+                repro_status = "verified_exact"
+            elif "content_changed" in statuses:
+                repro_status = "changed_requires_review"
+            else:
+                repro_status = "unverified_staged"
+
+            # Promote verified temporary staging directory into work/<record_id>.
+            target_dir.parent.mkdir(parents=True, exist_ok=True)
+            tmp_dir.rename(target_dir)
+            total_bytes_written += dir_bytes
+
+            receipt = _finalize_receipt(
                 {
                     "record_type": "reproducibility_receipt",
                     "receipt_version": "1",
                     "record_id": target.record_id,
-                    "classification": target.classification,
-                    "reproducibility_status": "dry_run_planned",
+                    "classification": effective_class,
+                    "reproducibility_status": repro_status,
                     "provider": provider.name,
                     "provider_version": provider.version,
                     "operation": target.operation,
@@ -566,27 +1105,27 @@ def reconstruct_stage(
                     "provenance": base_provenance,
                     "retrieval": {
                         "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
-                        "mode": "dry_run",
+                        "mode": mode,
                         "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
                         "idempotent_reuse": False,
                         "limits": active_bounds.as_dict(),
                     },
                     "rights_and_attribution": attribution,
-                    "outputs": [],
+                    "outputs": outputs,
                     "error": None,
                     "limitations": list(REPRODUCIBLE_LIMITATIONS),
                 }
             )
-            continue
-
-        # Check wall-clock time budget before dispatching provider execution.
-        if (monotonic_fn() - started_at) > active_bounds.max_seconds:
-            receipts.append(
+            with receipt_path.open("x", encoding="utf-8") as handle:
+                handle.write(yaml.safe_dump(receipt, sort_keys=False, allow_unicode=True))
+            receipts.append(receipt)
+        except (ProviderError, ReconstructionError, OSError) as exc:
+            receipt = _finalize_receipt(
                 {
                     "record_type": "reproducibility_receipt",
                     "receipt_version": "1",
                     "record_id": target.record_id,
-                    "classification": target.classification,
+                    "classification": effective_class,
                     "reproducibility_status": "failed",
                     "provider": provider.name,
                     "provider_version": provider.version,
@@ -602,146 +1141,19 @@ def reconstruct_stage(
                     },
                     "rights_and_attribution": attribution,
                     "outputs": [],
-                    "error": f"time budget exceeded (max_seconds={active_bounds.max_seconds})",
+                    "error": str(exc),
                     "limitations": list(REPRODUCIBLE_LIMITATIONS),
                 }
             )
-            continue
-
-        target_dir = _ensure_within(resolved_staging / "work" / target.record_id, resolved_staging)
-        receipts_dir = _ensure_within(resolved_staging / "receipts", resolved_staging)
-        receipt_path = _ensure_within(receipts_dir / f"{target.record_id}.yml", receipts_dir)
-
-        # Idempotency: reuse verified staged outputs if already present and matching receipt.
-        existing_receipt = _load_existing_idempotent_receipt(
-            receipt_path,
-            target_dir,
-            expected_provider=provider.name,
-            expected_operation=target.operation,
-            expected_parameters=dict(target.parameters),
-        )
-        if existing_receipt is not None:
-            reused = dict(existing_receipt)
-            reused_retrieval = dict(reused.get("retrieval") or {})
-            reused_retrieval["idempotent_reuse"] = True
-            reused["retrieval"] = reused_retrieval
-            receipts.append(reused)
-            continue
-
-        if live_calls_made > 0 and active_bounds.min_interval_seconds > 0:
-            sleep_fn(active_bounds.min_interval_seconds)
-
-        target_dir.mkdir(parents=True, exist_ok=True)
-        receipts_dir.mkdir(parents=True, exist_ok=True)
-
-        request = AcquisitionRequest(
-            job_id=target.job_id or target.record_id,
-            provider=provider.name,
-            operation=target.operation,
-            parameters=dict(target.parameters),
-            archive_root=target_dir,
-            dry_run=False,
-            aoi=target.aoi,
-        )
-        try:
-            result = provider.execute(request)
-            live_calls_made += 1
-            if result.status not in {"completed", "partial"}:
-                raise ProviderError(f"provider returned non-completed status: {result.status} ({result.message})")
-
-            outputs: list[dict[str, Any]] = []
-            target_bytes = 0
-            any_changed = False
-            for artifact in result.artifacts:
-                safe_artifact = _ensure_within(Path(artifact), target_dir)
-                if not safe_artifact.is_file():
-                    raise ProviderError(f"provider reported non-file artifact: {artifact}")
-                size = safe_artifact.stat().st_size
-                target_bytes += size
-                if total_bytes_written + target_bytes > active_bounds.max_bytes:
-                    raise ProviderError(
-                        f"byte limit exceeded (max_bytes={active_bounds.max_bytes})"
-                    )
-                comparison, diff_summary = _compare_output(
-                    safe_artifact,
-                    expected_sha256=target.expected_sha256,
-                    expected_snapshot=target.expected_snapshot,
-                )
-                if comparison == "upstream_changed":
-                    any_changed = True
-                media_type = mimetypes.guess_type(safe_artifact.name)[0] or "application/octet-stream"
-                outputs.append(
-                    {
-                        "relative_path": safe_artifact.relative_to(target_dir).as_posix(),
-                        "sha256": sha256_file(safe_artifact),
-                        "size_bytes": size,
-                        "media_type": media_type,
-                        "comparison_status": comparison,
-                        "expected_sha256": target.expected_sha256,
-                        "diff_summary": diff_summary,
-                    }
-                )
-            if not outputs:
-                raise ProviderError("provider completed without producing any artifacts")
-            total_bytes_written += target_bytes
-            repro_status = "upstream_changed" if any_changed else "verified_exact"
-            receipt = {
-                "record_type": "reproducibility_receipt",
-                "receipt_version": "1",
-                "record_id": target.record_id,
-                "classification": target.classification,
-                "reproducibility_status": repro_status,
-                "provider": provider.name,
-                "provider_version": provider.version,
-                "operation": target.operation,
-                "parameters": dict(target.parameters),
-                "provenance": base_provenance,
-                "retrieval": {
-                    "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
-                    "mode": mode,
-                    "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
-                    "idempotent_reuse": False,
-                    "limits": active_bounds.as_dict(),
-                },
-                "rights_and_attribution": attribution,
-                "outputs": outputs,
-                "error": None,
-                "limitations": list(REPRODUCIBLE_LIMITATIONS),
-            }
-            receipt_path.write_text(
-                yaml.safe_dump(receipt, sort_keys=False, allow_unicode=True),
-                encoding="utf-8",
-            )
+            if not os.path.lexists(receipt_path):
+                with receipt_path.open("x", encoding="utf-8") as handle:
+                    handle.write(yaml.safe_dump(receipt, sort_keys=False, allow_unicode=True))
             receipts.append(receipt)
-        except (ProviderError, ReconstructionError, OSError) as exc:
-            receipt = {
-                "record_type": "reproducibility_receipt",
-                "receipt_version": "1",
-                "record_id": target.record_id,
-                "classification": target.classification,
-                "reproducibility_status": "failed",
-                "provider": provider.name,
-                "provider_version": provider.version,
-                "operation": target.operation,
-                "parameters": dict(target.parameters),
-                "provenance": base_provenance,
-                "retrieval": {
-                    "retrieved_at": clock().astimezone(timezone.utc).isoformat(),
-                    "mode": mode,
-                    "elapsed_seconds": round(max(0.0, monotonic_fn() - item_start), 6),
-                    "idempotent_reuse": False,
-                    "limits": active_bounds.as_dict(),
-                },
-                "rights_and_attribution": attribution,
-                "outputs": [],
-                "error": str(exc),
-                "limitations": list(REPRODUCIBLE_LIMITATIONS),
-            }
-            receipt_path.write_text(
-                yaml.safe_dump(receipt, sort_keys=False, allow_unicode=True),
-                encoding="utf-8",
-            )
-            receipts.append(receipt)
+        finally:
+            if tmp_dir.exists():
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+            if tmp_parent.exists() and not any(tmp_parent.iterdir()):
+                tmp_parent.rmdir()
 
     by_class: dict[str, int] = {name: 0 for name in CLASSIFICATIONS}
     by_status: dict[str, int] = {}
@@ -757,6 +1169,7 @@ def reconstruct_stage(
     return {
         "record_type": "provider_reconstruction_report",
         "mode": mode,
+        "pilot_scope": "restricted_offline_and_dry_run_only",
         "staging_root": str(resolved_staging),
         "non_destructive": True,
         "bounds": active_bounds.as_dict(),
@@ -796,23 +1209,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--staging-root",
         type=Path,
         required=True,
-        help="Dedicated empty output directory for staged reconstruction (must not overlap existing archives).",
+        help="Dedicated empty output directory for staged reconstruction (must not overlap protected paths).",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        help="Optional .bookworks.local.yml override for discovering configured external roots.",
     )
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Execute reconstruction into --staging-root (defaults to dry-run).",
-    )
-    parser.add_argument(
-        "--approve-live",
-        action="store_true",
-        help="Explicit operator approval required for live upstream provider requests.",
+        help="Rejected for live upstream fetches in this restricted pilot; dry-run only via CLI.",
     )
     parser.add_argument("--max-items", type=int, default=10)
     parser.add_argument("--max-bytes", type=int, default=25 * 1024 * 1024)
     parser.add_argument("--max-seconds", type=float, default=120.0)
     parser.add_argument("--min-interval-seconds", type=float, default=0.5)
-    parser.add_argument("--report", type=Path, help="Optional YAML/JSON verification report path.")
+    parser.add_argument(
+        "--report",
+        type=Path,
+        help="Nonexistent YAML/JSON verification report path outside all protected workspaces.",
+    )
     parser.add_argument("--json", action="store_true", help="Print verification report as JSON.")
     return parser.parse_args(argv)
 
@@ -825,34 +1242,37 @@ def main(argv: list[str] | None = None) -> int:
         if args.jobs_dir
         else root / "research" / "acquisition-queue" / "jobs"
     )
-    protected = [root / "archive", root / "sources"]
-    targets = load_targets_from_jobs_dir(jobs_dir)
-    bounds = ExecutionBounds(
-        max_items=args.max_items,
-        max_bytes=args.max_bytes,
-        max_seconds=args.max_seconds,
-        min_interval_seconds=args.min_interval_seconds,
-    )
     try:
+        protected = discover_protected_roots(
+            root,
+            config_path=args.config.expanduser().resolve() if args.config else None,
+            input_paths=[jobs_dir],
+        )
+        # Validate staging and report destination BEFORE any execution or mutation.
+        ensure_safe_staging_root(args.staging_root, protected_roots=protected)
+        if args.report:
+            validate_report_path(args.report, protected_roots=protected)
+
+        targets = load_targets_from_jobs_dir(jobs_dir)
+        bounds = ExecutionBounds(
+            max_items=args.max_items,
+            max_bytes=args.max_bytes,
+            max_seconds=args.max_seconds,
+            min_interval_seconds=args.min_interval_seconds,
+        )
         report = reconstruct_stage(
             targets,
             staging_root=args.staging_root,
             protected_roots=protected,
             execute=args.execute,
-            approve_live=args.approve_live,
             bounds=bounds,
+            synthetic_mode=False,
         )
+        if args.report:
+            write_report_exclusive(args.report, report, protected_roots=protected)
     except ReconstructionError as exc:
         print(f"Reconstruction error: {exc}", file=sys.stderr)
         return 1
-
-    if args.report:
-        report_path = args.report.expanduser().resolve()
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        if report_path.suffix.lower() == ".json":
-            report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        else:
-            report_path.write_text(yaml.safe_dump(report, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
     if args.json:
         print(json.dumps(report, indent=2))

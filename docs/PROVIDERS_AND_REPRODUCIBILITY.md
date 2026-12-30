@@ -39,12 +39,18 @@ Live checks belong exclusively in `examples/smoke.py` (`make smoke`), with
 strict timeouts, byte ceilings, and explicit public targets. Deterministic
 tests never access the network.
 
-## Reproducible provider data and imagery (staged pilot)
+## Reproducible provider data and imagery (restricted pilot)
 
-**Status:** Pilot implemented in `shared/scripts/reconstruct_provider_data.py`
-with JSON Schema `shared/schemas/reproducibility-receipt.schema.json` and
-offline synthetic data + imagery tests in
+**Status:** Explicitly restricted **dry-run and offline synthetic-fixture
+pilot** implemented in `shared/scripts/reconstruct_provider_data.py` with JSON
+Schema `shared/schemas/reproducibility-receipt.schema.json` and offline
+synthetic data + imagery tests in
 `shared/tests/test_provider_reconstruction.py`.
+
+**Live upstream reconstruction is intentionally disabled** in this pilot
+because existing BookWorks providers do not yet enforce streaming
+transfer-byte, per-request timeout, and rate bounds during upstream fetches.
+Do not rely on post-hoc byte accounting as a live network transfer limit.
 
 ### Source record classification
 
@@ -60,19 +66,21 @@ classifies records into four explicit categories:
 
 ### Reproducibility receipts
 
-Each target produces a structured receipt conforming to
+Each target produces a schema-validated receipt conforming to
 `shared/schemas/reproducibility-receipt.schema.json` containing:
 
 - `classification` and `reproducibility_status` (`verified_exact`,
-  `upstream_changed`, `skipped_non_reproducible`, `dry_run_planned`, `failed`,
-  `unresolved`)
-- `provider`, `provider_version`, `operation`, and exact `parameters`
-- `provenance` (`job_id`, `source_document_id`, `source_uri`, `original_sha256`, notes)
-- `retrieval` (`retrieved_at`, `mode`, `elapsed_seconds`, `idempotent_reuse`, active `limits`)
+  `changed_requires_review`, `unverified_staged`, `partial`,
+  `skipped_non_reproducible`, `dry_run_planned`, `failed`, `unresolved`)
+- `provider`, `provider_version`, `operation`, and exact validated `parameters`
+- `provenance` (`job_id`, `source_document_id`, `source_uri`, per-output
+  `baseline_outputs`, notes)
+- `retrieval` (`retrieved_at`, `mode` in `dry_run` / `synthetic_fixture`,
+  `elapsed_seconds`, `idempotent_reuse`, active `limits`)
 - `rights_and_attribution` (`license`, `attribution`, `redistribution_allowed`, notes)
-- `outputs` (relative path, SHA-256, `size_bytes`, `media_type`,
-  `comparison_status` distinguishing `exact_match` from `upstream_changed`,
-  and structural diff summary)
+- `outputs` (per-output relative path, SHA-256, `size_bytes`, `media_type`,
+  `comparison_status` distinguishing `exact_match`, `content_changed`,
+  `unverified_new`, and `missing_expected`, plus diff summary)
 - `limitations`
 
 ### Running a non-destructive dry run
@@ -87,28 +95,44 @@ Each target produces a structured receipt conforming to
 
 Safety guards enforced by `reconstruct_provider_data.py`:
 
-- **Dry-run by default:** `--execute` is required to invoke providers; live
-  network reconstruction additionally requires explicit operator approval
-  (`--execute --approve-live`).
-- **Non-overwrite containment:** refuses any `--staging-root` that overlaps an
-  existing source archive or collection `archive/`/`sources/` directory, and
-  rejects provider artifacts that escape the staging directory.
-- **Bounded execution:** enforces `--max-items`, `--max-bytes`,
-  `--max-seconds`, and `--min-interval-seconds` rate limiting.
-- **Idempotency:** re-running against the same `--staging-root` verifies
-  existing staged receipts and output SHA-256 digests and reuses them without
-  re-fetching.
-- **Exact vs. upstream change:** valid parseable outputs (JSON, PNG, TIFF)
-  whose SHA-256 changed upstream are recorded as `upstream_changed` rather than
-  silently passing as `exact_match` or falsely crashing; broken schemas and
-  corrupt signatures fail closed as `failed`.
+- **Restricted to dry-run / offline synthetic fixtures:** `--execute` via CLI
+  is rejected until upstream providers enforce streaming transfer, timeout,
+  and rate limits.
+- **Non-replayable exclusions cannot be overridden:** original providers
+  (`gmail`, `manual`), original document types, restricted privacy
+  sensitivities, unapproved operations, and credential/traversal parameters are
+  never replayed even if an explicit `reproducibility_class` is set.
+- **Complete workspace and report protection:** automatically protects all
+  configured `asset_roots`, `artifact_root` / `artifact_roots`,
+  `artifact_fallback_roots`, collection directories, and input job directories
+  (including via symlink). `--report` requires a nonexistent path outside all
+  protected roots and writes exclusively (`O_EXCL`), never overwriting existing
+  files even in dry-run.
+- **Isolated temporary staging & cleanup (synthetic fixtures):** stages each
+  call into a temporary directory under `--staging-root`, enforces post-call
+  time and directory-byte checks before promotion, cleans up temp files on any
+  failure, and applies rate-limit spacing after every attempted call (including
+  failed calls).
+- **Strict idempotency & no overwrite on invalid receipts:** reuses existing
+  staged outputs only when a schema-valid receipt matches provider, provider
+  version, operation, parameters, baseline outputs, and on-disk hashes; refuses
+  to overwrite existing staging files when a receipt is missing, invalid, or
+  mismatched.
+- **Honest baseline comparison:** `verified_exact` requires declared per-output
+  baseline digests matching every produced output; missing baselines yield
+  `unverified_staged`, missing expected outputs yield `partial`, and readable
+  outputs with changed bytes yield `content_changed` / `changed_requires_review`
+  (requiring human review rather than claiming independent upstream verification).
 
 ### Known limitations (what cannot be reconstructed reliably)
 
-- Private correspondence, scanned originals, and human-reviewed worksheets.
+- Live upstream reconstruction is disabled until provider adapters enforce
+  streaming transfer-byte, timeout, and rate bounds.
+- Private correspondence, scanned originals, authenticated sources, and
+  human-reviewed worksheets.
 - Portals requiring interactive login, session cookies, CAPTCHAs, or private
   API keys.
 - Copyrighted or commercially licensed imagery without explicit redistribution
   rights.
 - Upstream services that retire endpoints or mutate historical snapshots
-  without immutable versioning (flagged as `upstream_changed` or `failed`).
+  without immutable versioning (readable byte changes require human review).

@@ -37,7 +37,9 @@
     "reproducibility_status": {
       "enum": [
         "verified_exact",
-        "upstream_changed",
+        "changed_requires_review",
+        "unverified_staged",
+        "partial",
         "skipped_non_reproducible",
         "dry_run_planned",
         "failed",
@@ -68,6 +70,7 @@
     "provenance": {
       "type": "object",
       "required": [
+        "baseline_outputs",
         "notes"
       ],
       "properties": {
@@ -89,12 +92,28 @@
             "null"
           ]
         },
-        "original_sha256": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "pattern": "^[a-f0-9]{64}$"
+        "baseline_outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "sha256": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "size_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            },
+            "additionalProperties": true
+          }
         },
         "notes": {
           "type": "array",
@@ -122,8 +141,7 @@
         "mode": {
           "enum": [
             "dry_run",
-            "synthetic_fixture",
-            "live_approved"
+            "synthetic_fixture"
           ]
         },
         "elapsed_seconds": {
@@ -214,11 +232,17 @@
             "minLength": 1
           },
           "sha256": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^[a-f0-9]{64}$"
           },
           "size_bytes": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 0
           },
           "media_type": {
@@ -228,8 +252,9 @@
           "comparison_status": {
             "enum": [
               "exact_match",
-              "upstream_changed",
-              "new_output"
+              "content_changed",
+              "unverified_new",
+              "missing_expected"
             ]
           },
           "expected_sha256": {
@@ -238,6 +263,13 @@
               "null"
             ],
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "expected_size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           },
           "diff_summary": {
             "type": [

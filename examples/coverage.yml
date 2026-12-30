@@ -540,4 +540,4 @@ limitations:
 - 'print packaging: the example draws its own component books; renderer output is not checked for print readiness.'
 - 'gmail: no live mailbox is ever used by examples or CI.'
 - 'provider layout-change detection is tested on synthetic pages only; no live comparison.'
-- 'provider-reconstruction: staged pilot uses synthetic offline data and imagery fixtures; live upstream reconstruction requires explicit operator approval.'
+- 'provider-reconstruction: explicitly restricted to dry-run and offline synthetic fixtures; live upstream execution is disabled until providers enforce streaming transfer, timeout, and rate bounds.'
