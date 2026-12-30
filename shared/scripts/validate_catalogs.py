@@ -9,7 +9,13 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
-from asset_workspaces import AssetURIError, WorkspaceConfigError, load_asset_roots, resolve_asset_uri
+from asset_workspaces import (
+    AssetResolutionError,
+    AssetURIError,
+    WorkspaceConfigError,
+    load_asset_roots,
+    resolve_verified_asset,
+)
 try:
     import collection_extensions
     from engine_context import ENGINE_ROOT, engine_path, enter_collection
@@ -315,25 +321,32 @@ def main() -> int:
                 asset = data.get('asset')
                 if isinstance(asset, dict) and asset.get('uri'):
                     uri = str(asset['uri'])
+                    expected_size = asset.get('size_bytes')
+                    expected_checksum = asset.get('sha256')
                     try:
-                        external_path = resolve_asset_uri(uri, asset_roots)
+                        resolved_asset = resolve_verified_asset(
+                            uri,
+                            asset_roots,
+                            expected_sha256=(
+                                expected_checksum
+                                if isinstance(expected_checksum, str) and len(expected_checksum) == 64
+                                else None
+                            ),
+                            expected_size_bytes=(
+                                expected_size if isinstance(expected_size, int) else None
+                            ),
+                            require_configured=False,
+                        )
+                    except AssetResolutionError as exc:
+                        if exc.reason == 'missing':
+                            warnings.append(f'{path}: external asset not available locally: {uri}')
+                        else:
+                            errors.append(f'{path}: external asset {exc.reason}: {exc}')
                     except AssetURIError as exc:
                         errors.append(f'{path}: invalid external asset URI: {exc}')
                     else:
-                        if external_path is None:
+                        if resolved_asset is None:
                             warnings.append(f'{path}: external asset not verified; workspace is not configured: {uri}')
-                        elif not external_path.exists():
-                            warnings.append(f'{path}: external asset not available locally: {uri}')
-                        elif not external_path.is_file():
-                            errors.append(f'{path}: external asset is not a file: {uri}')
-                        else:
-                            expected_size = asset.get('size_bytes')
-                            if isinstance(expected_size, int) and external_path.stat().st_size != expected_size:
-                                errors.append(f'{path}: asset.size_bytes does not match {uri}')
-                            expected_checksum = asset.get('sha256')
-                            if isinstance(expected_checksum, str) and len(expected_checksum) == 64:
-                                if sha256_file(external_path) != expected_checksum:
-                                    errors.append(f'{path}: asset.sha256 does not match {uri}')
 
                 facts = data.get('facts')
                 if isinstance(facts, dict):

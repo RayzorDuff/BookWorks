@@ -38,11 +38,13 @@ features:
     tests:
     - shared/tests/test_examples.py
     - shared/tests/test_asset_workspaces.py
+    - shared/tests/test_attachment_portability.py
     - shared/tests/test_check_source_assets.py
   email-and-attachments:
     example: examples/evidence/sources/email
     tests:
     - shared/tests/test_examples.py
+    - shared/tests/test_attachment_portability.py
     - shared/tests/test_gmail_auth.py
     - shared/tests/test_gmail_source_overlap.py
     - shared/tests/test_email_source_definitions.py
@@ -64,6 +66,18 @@ features:
     example: examples/property-atlas/bookworks.yml
     tests:
     - shared/tests/test_examples.py
+  engine-release-workflow:
+    example: Makefile
+    tests:
+    - shared/tests/test_release_bookworks.py
+  provider-reconstruction:
+    example: shared/scripts/reconstruct_provider_data.py
+    tests:
+    - shared/tests/test_provider_reconstruction.py
+  engine-documentation:
+    example: docs/README.md
+    tests:
+    - shared/tests/test_documentation.py
 providers:
   arcgis-rest:
     operations:
@@ -526,3 +540,4 @@ limitations:
 - 'print packaging: the example draws its own component books; renderer output is not checked for print readiness.'
 - 'gmail: no live mailbox is ever used by examples or CI.'
 - 'provider layout-change detection is tested on synthetic pages only; no live comparison.'
+- 'provider-reconstruction: explicitly restricted to dry-run and offline synthetic fixtures; live upstream execution is disabled until providers enforce streaming transfer, timeout, and rate bounds.'

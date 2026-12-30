@@ -7,6 +7,7 @@ All content is invented. No credentials, private data or network are needed.
 | `minimal-collection` | discovery, validation, HTML build |
 | `property-atlas` | profiles, DOCX/PDF/HTML, catalogs, a collection renderer, areas of interest, parcel-map configuration, one dry-run acquisition job per registered provider operation |
 | `evidence` | email message and attachment as external sources, provenance records, a generated source index |
+| `print-collection` | composite volume assembly, paperback cover generation, and print preflight (`run.py`) |
 
 From the engine directory:
 

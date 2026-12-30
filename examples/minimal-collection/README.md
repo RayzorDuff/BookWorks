@@ -7,9 +7,15 @@ It needs no private data, credentials or source workspaces. Building needs
 From the engine directory:
 
 ```bash
-make list COLLECTION=examples/minimal-collection
 make validate-collection COLLECTION=examples/minimal-collection
-make build-book COLLECTION=examples/minimal-collection BOOK=publications/field-notes
+make build-collection COLLECTION=examples/minimal-collection
+```
+
+Or run any `collection.mk` target directly against this collection:
+
+```bash
+make -C examples/minimal-collection -f ../../collection.mk ENGINE=../.. list
+make -C examples/minimal-collection -f ../../collection.mk ENGINE=../.. build-book BOOK=publications/field-notes
 ```
 
 Outputs and the build receipt are written to

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixes
+
+- Resolve content-addressed attachments across extensionless, `.blob`, and MIME-extension variants as well as canonical Unicode (NFC/NFD) path equivalents without rewriting archives or manifests; preserve SHA-256 as the authoritative identity, use deterministic MIME-based extensions for new blobs, reject hash mismatches, ambiguous candidates, cross-workspace fallback, and unsafe paths, and add a read-only integrity audit (`validate_assets.py --audit`, `make audit-assets`).
+- Align standalone engine release tooling with public CI and reviewed pull-request workflows: add standardized `Makefile` targets (`prepare-release`, `release-notes`, `release-check`, `release`, and compatibility alias `release-bookworks`), deterministic Markdown release notes generated from `CHANGELOG.md`, forbidden `releases/` path enforcement, initial versus incremental release handling, and guarded dry-run-by-default tag and GitHub release publication.
+
+### Additions
+
+- Add an explicitly restricted dry-run and offline synthetic-fixture provider reconstruction pilot (`shared/scripts/reconstruct_provider_data.py`) and schema (`shared/schemas/reproducibility-receipt.schema.json`) classifying records as `original`, `provider_reproducible`, `generated`, or `unresolved` with non-overridable original-evidence exclusions, full configured-workspace and exclusive-report protection, isolated temp-dir cleanup, per-output baseline verification (`verified_exact`, `changed_requires_review`, `unverified_staged`, `partial`), strict idempotency without overwrite on invalid receipts, and mandatory schema validation; live upstream execution remains disabled until providers enforce streaming transfer, timeout, and rate bounds.
+
+### Documentation
+
+- Audit and expand human-readable engine documentation under `docs/` with an authoritative index (`docs/README.md`) and coherent guides covering architecture, getting started, collections, publications, assets and provenance, providers and reproducibility, rendering and print preflight, testing and examples, extensions, releasing, and security/privacy boundaries; reconcile outdated example and theme commands and add automated link and command verification tests.
+
 ## 1.0.0
 
 First standalone release of the engine: collection-scoped builds, publication

@@ -28,4 +28,16 @@ Use a topic branch and pull request; the engine CI check must pass before the ma
 
 ## Releases
 
-Routine development updates the Unreleased section of CHANGELOG.md. Formal engine releases are independent of publication versions. Prepare VERSION, VERSION.yml, README and changelog together through a reviewed PR; do not create private publication release directories in the engine. After the release commit is merged and CI succeeds on main, the maintainer creates the annotated vX.Y.Z tag and publishes release notes. Do not rewrite an existing tag or release. The release helper prepares files; it does not authorize direct pushes or tagging before review.
+Routine development updates the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md).
+Formal engine releases are independent of publication versions and use the
+standardized targets in the root `Makefile` (see [docs/RELEASING.md](docs/RELEASING.md)):
+
+- `make prepare-release VERSION=x.y.z [RELEASE_DATE=YYYY-MM-DD] [DRY_RUN=1]`
+- `make release-notes VERSION=x.y.z`
+- `make release-check VERSION=x.y.z`
+- `make release VERSION=x.y.z` (dry-run by default; guarded publication requires
+  `PUBLISH=1 EXPECTED_SHA=<approved-main-sha>` after merge and green `main` CI)
+
+Prepare `VERSION`, `VERSION.yml`, `README.md`, and `CHANGELOG.md` through a
+reviewed PR; never create a top-level `releases/` directory in the engine, push
+directly to `main`, or rewrite an existing tag or release.
