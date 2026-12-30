@@ -21,3 +21,11 @@ limitations of the live service.
 
 Changes to files covered by MPL-2.0 that you distribute stay under MPL-2.0.
 The license does not require you to submit them upstream; contributions are welcome.
+
+## Review and documentation
+
+Use a topic branch and pull request; the engine CI check must pass before the maintainer merges. Do not self-merge or bypass repository rules. Keep examples and issue reports public-safe. Follow [AGENTS.md](AGENTS.md), and maintain the [documentation index](docs/README.md) with clear, human-readable guides. Report checks, known limitations and any required operator acceptance.
+
+## Releases
+
+Routine development updates the Unreleased section of CHANGELOG.md. Formal engine releases are independent of publication versions. Prepare VERSION, VERSION.yml, README and changelog together through a reviewed PR; do not create private publication release directories in the engine. After the release commit is merged and CI succeeds on main, the maintainer creates the annotated vX.Y.Z tag and publishes release notes. Do not rewrite an existing tag or release. The release helper prepares files; it does not authorize direct pushes or tagging before review.
