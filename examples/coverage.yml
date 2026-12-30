@@ -66,6 +66,10 @@ features:
     example: examples/property-atlas/bookworks.yml
     tests:
     - shared/tests/test_examples.py
+  engine-release-workflow:
+    example: Makefile
+    tests:
+    - shared/tests/test_release_bookworks.py
 providers:
   arcgis-rest:
     operations:
