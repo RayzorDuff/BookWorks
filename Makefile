@@ -38,11 +38,14 @@ release-check:
 		$(if $(filter 1 true yes,$(SKIP_CHECKS)),--skip-checks,)
 
 release:
-	@test -n "$(VERSION)" || (echo "Usage: make release VERSION=x.y.z [PUBLISH=1 EXPECTED_SHA=<40-hex>]" >&2; exit 2)
+	@test -n "$(VERSION)" || (echo "Usage: make release VERSION=x.y.z [PUBLISH=1 EXPECTED_SHA=<40-hex>] [CANONICAL_TAG_PUSH=1]" >&2; exit 2)
 	$(PYTHON) shared/scripts/release_bookworks.py publish --version "$(VERSION)" \
 		$(if $(filter 1 true yes,$(PUBLISH)),--publish,) \
 		$(if $(EXPECTED_SHA),--expected-sha "$(EXPECTED_SHA)",) \
 		$(if $(REPO),--repo "$(REPO)",) \
+		$(if $(EXPECTED_REPO_ID),--expected-repo-id "$(EXPECTED_REPO_ID)",) \
+		$(if $(PUSH_URL),--push-url "$(PUSH_URL)",) \
+		$(if $(filter 1 true yes,$(CANONICAL_TAG_PUSH)),--canonical-tag-push,) \
 		$(if $(filter 1 true yes,$(SKIP_CHECKS)),--skip-checks,)
 
 # Compatibility alias for standalone engine release preparation.

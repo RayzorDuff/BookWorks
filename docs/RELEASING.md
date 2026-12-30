@@ -28,7 +28,7 @@ is bumped only in a dedicated, reviewed release preparation PR.
 | `make prepare-release VERSION=x.y.z [RELEASE_DATE=YYYY-MM-DD] [DRY_RUN=1]` | Update `VERSION`, `VERSION.yml`, `README.md`, and `CHANGELOG.md` (moving `## Unreleased` entries into `## x.y.z - YYYY-MM-DD` while keeping `## Unreleased` and earlier history) and run engine checks. | Local files only (none when `DRY_RUN=1`); never commits, tags, or pushes. |
 | `make release-notes [VERSION=x.y.z] [OUTPUT=/path/to/notes.md]` | Render deterministic Markdown release notes from `CHANGELOG.md` to stdout or an explicit local path outside `releases/`. | Read-only (or writes chosen local file). |
 | `make release-check [VERSION=x.y.z] [SKIP_CHECKS=1]` | Validate consistent `VERSION`, `VERSION.yml`, `README.md`, `CHANGELOG.md`, release date, deterministic notes, tag progression, forbidden-directory absence, and `make test` + `make examples`. | Read-only. |
-| `make release VERSION=x.y.z [PUBLISH=1 EXPECTED_SHA=<40-hex>]` | **Dry-run plan by default.** With explicit `PUBLISH=1 EXPECTED_SHA=<sha>`, verifies public repo, clean checkout, exact `main` commit, green `push` CI on `main`, and immutable tags before creating annotated `vX.Y.Z` tag and GitHub release. | None in dry run; tag + GitHub release only with `PUBLISH=1 EXPECTED_SHA=...`. |
+| `make release VERSION=x.y.z [PUBLISH=1 EXPECTED_SHA=<40-hex>] [CANONICAL_TAG_PUSH=1]` | **Dry-run readiness plan by default** (explicitly lists all unmet conditions). With explicit `PUBLISH=1 EXPECTED_SHA=<sha>`, verifies exact public repo + stable numeric repository ID, effective tag push destination (rejecting host/path mismatches, URL rewrites, and multiple push destinations), clean checkout, exact `main` commit, green `push` CI workflow + `engine` job, and immutable annotated peeled tags before creating `vX.Y.Z` and the GitHub release. | None in dry run; tag + GitHub release only with `PUBLISH=1 EXPECTED_SHA=...`. |
 | `make release-bookworks VERSION=x.y.z` | Compatibility alias for `make prepare-release`. | Same as `prepare-release`. |
 
 ## Initial release versus incremental release
@@ -39,9 +39,10 @@ is bumped only in a dedicated, reviewed release preparation PR.
   version bump when no `v1.0.0` tag exists yet.
 - **Incremental release (one or more `v*` tags exist):** `prepare-release`
   classifies the release as `incremental`, requires `VERSION` to be strictly
-  greater than the highest published `v*` SemVer tag, rejects any existing
-  immutable tag, and requires a `release_date` in `VERSION.yml` and
-  `CHANGELOG.md`.
+  greater than the highest published `v*` SemVer tag, verifies prior `v*` tags
+  are annotated and ancestors of `HEAD`, rejects any existing immutable tag,
+  and requires matching `release_date` values in **both** `VERSION.yml` and the
+  `CHANGELOG.md` heading plus `framework.status: released`.
 
 ## Exact operator workflow (macOS / Linux)
 
@@ -55,22 +56,22 @@ git switch main
 git pull --ff-only origin main
 
 # 1. Dry-run preparation first (no files modified):
-make prepare-release VERSION=1.0.1 RELEASE_DATE=2026-12-30 DRY_RUN=1
+make prepare-release VERSION=1.1.0 RELEASE_DATE=2026-12-30 DRY_RUN=1
 
 # 2. Apply metadata and changelog updates on a topic branch:
-git switch -c release/v1.0.1
-make prepare-release VERSION=1.0.1 RELEASE_DATE=2026-12-30
+git switch -c release/v1.1.0
+make prepare-release VERSION=1.1.0 RELEASE_DATE=2026-12-30
 
 # 3. Inspect deterministic release notes and validate everything:
-make release-notes VERSION=1.0.1
-make release-check VERSION=1.0.1
+make release-notes VERSION=1.1.0
+make release-check VERSION=1.1.0
 
 # 4. Commit and open a reviewed pull request (never push directly to main):
 git diff -- VERSION VERSION.yml README.md CHANGELOG.md
 git add VERSION VERSION.yml README.md CHANGELOG.md
-git commit -m "chore: prepare v1.0.1 release"
-git push -u origin release/v1.0.1
-gh pr create --base main --head release/v1.0.1 --title "Prepare BookWorks v1.0.1 release"
+git commit -m "chore: prepare v1.1.0 release"
+git push -u origin release/v1.1.0
+gh pr create --base main --head release/v1.1.0 --title "Prepare BookWorks v1.1.0 release"
 ```
 
 Review the pull request, wait for all required checks to pass, and merge via
@@ -86,34 +87,47 @@ git switch main
 git pull --ff-only origin main
 EXPECTED_SHA="$(git rev-parse HEAD)"
 
-# 1. Run the default dry-run plan first (zero mutations):
-make release VERSION=1.0.1 EXPECTED_SHA="$EXPECTED_SHA"
+# 1. Run the default dry-run readiness plan first (zero mutations):
+make release VERSION=1.1.0 EXPECTED_SHA="$EXPECTED_SHA"
 
 # 2. Execute guarded tag + GitHub release publication:
-make release VERSION=1.0.1 PUBLISH=1 EXPECTED_SHA="$EXPECTED_SHA"
+make release VERSION=1.1.0 PUBLISH=1 EXPECTED_SHA="$EXPECTED_SHA"
+
+# If your checkout intentionally disables origin pushurl (for example `no_push`),
+# pass CANONICAL_TAG_PUSH=1 to push only refs/tags/v1.1.0 to the canonical
+# GitHub HTTPS URL without modifying .git/config:
+make release VERSION=1.1.0 PUBLISH=1 EXPECTED_SHA="$EXPECTED_SHA" CANONICAL_TAG_PUSH=1
 ```
 
 Before creating any tag or GitHub release, `PUBLISH=1` enforces all of the
-following checks and fails closed on any discrepancy:
+following checks and fails closed on any discrepancy (never printing
+credential-bearing remote URLs):
 
 1. Standalone engine repository with no forbidden top-level collection
    directories (`releases/`, `publications/`, etc.).
 2. Clean Git working tree.
-3. `origin` remote matches `RayzorDuff/BookWorks` and GitHub API confirms
+3. Exact `github.com` host and `owner/repo` match on both fetch URL and
+   effective push destination (rejecting unexpected hosts/paths, multiple push
+   URLs, and `url.*.insteadOf` / `pushInsteadOf` rewrites to another target),
+   plus GitHub API verification of `full_name`, stable repository ID, and
    `private == false`.
-4. Local `HEAD` and remote `main` both equal `EXPECTED_SHA`.
-5. A completed GitHub Actions `push` run of workflow `CI` on `main` for
-   `EXPECTED_SHA` succeeded (`conclusion == "success"`).
-6. Consistent `VERSION`, `VERSION.yml`, `README.md`, `CHANGELOG.md`, and
+4. Local `HEAD` and remote `main` both equal `EXPECTED_SHA`, re-checked
+   immediately before tag mutation and before GitHub release creation.
+5. A completed GitHub Actions `push` run of workflow `CI` **and** its required
+   `engine` job on `main` for `EXPECTED_SHA` succeeded (`conclusion == "success"`).
+6. Consistent `VERSION`, `VERSION.yml` (`status: released` and `release_date`),
+   `README.md`, dated `CHANGELOG.md` heading, prior tag ancestry, and
    placeholder-free deterministic Markdown release notes.
-7. Tag immutability: if `vX.Y.Z` exists locally or remotely on a different
-   commit (or as a lightweight tag), publication aborts without modifying it.
+7. Tag immutability: remote tags must be true annotated peeled tags (`^{}`)
+   resolving to `EXPECTED_SHA`; lightweight tags or differing tag objects abort
+   immediately. Non-404 GitHub release lookup errors also fail closed.
 
 ### Safe partial-completion retry
 
-If tag creation/push succeeded but GitHub release creation was interrupted,
-re-running the exact same `make release VERSION=x.y.z PUBLISH=1 EXPECTED_SHA=...`
-command verifies that the existing annotated tag resolves to `EXPECTED_SHA`,
-skips tag mutation, and creates only the missing GitHub release. If both the
-tag and GitHub release already exist for `EXPECTED_SHA`, the command reports
-the existing release and exits cleanly without overwriting anything.
+If an annotated tag already exists remotely and peels to `EXPECTED_SHA` while
+the GitHub release was not yet created, re-running
+`make release VERSION=x.y.z PUBLISH=1 EXPECTED_SHA=...` verifies the remote
+annotated tag without fabricating a different local tag object or pushing, and
+creates only the missing GitHub release. If both the matching annotated tag and
+GitHub release already exist, the command reports the existing release and exits
+cleanly without overwriting anything.

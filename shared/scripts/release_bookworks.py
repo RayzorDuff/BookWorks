@@ -6,11 +6,13 @@ Subcommands:
             (never commits, pushes, tags, or publishes; supports --dry-run).
   notes     Render deterministic Markdown release notes from the reviewed CHANGELOG.md
             section (stdout or explicit local file; refuses top-level releases/).
-  check     Validate consistent release metadata, changelog, notes, tag history, and
-            engine test/example checks.
-  publish   Dry-run plan by default; with --publish --expected-sha <sha>, verifies the
-            public repository, clean checkout, approved main commit, green push CI, and
-            immutable tags before creating an annotated vX.Y.Z tag and GitHub release.
+  check     Validate consistent release metadata, changelog, notes, tag history/ancestry,
+            and engine test/example checks.
+  publish   Dry-run readiness plan by default; with --publish --expected-sha <sha>,
+            verifies the exact public repository (including stable repository ID),
+            effective tag push destination (rejecting unexpected hosts/rewrites/multi-push),
+            clean checkout, approved main commit, green push CI workflow+job, and immutable
+            annotated tags before creating an annotated vX.Y.Z tag and GitHub release.
 """
 from __future__ import annotations
 
@@ -23,13 +25,16 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 DEFAULT_PUBLIC_REPO = "RayzorDuff/BookWorks"
+DEFAULT_PUBLIC_REPO_ID = 1516039577
 DEFAULT_CI_WORKFLOW = "CI"
+DEFAULT_CI_JOB = "engine"
 FORBIDDEN_ENGINE_DIRS = (
     "publications",
     "catalogs",
@@ -39,11 +44,13 @@ FORBIDDEN_ENGINE_DIRS = (
     "releases",
     "composites",
 )
+DISABLED_PUSH_SENTINELS = {"no_push", "disabled", "false", "none", "/dev/null"}
 
 SEMVER_RE = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$"
 )
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+SCP_SSH_RE = re.compile(r"^(?:(?P<user>[^@/\s]+)@)?(?P<host>[A-Za-z0-9.-]+):(?P<path>[^\s?#]+)$")
 README_VERSION_RE = re.compile(
     r"^(Current framework version:\s*\*\*)([^*]+)(\*\*\.)$", re.MULTILINE
 )
@@ -66,6 +73,22 @@ class CommandResult:
     returncode: int
     stdout: str
     stderr: str = ""
+
+
+@dataclass(frozen=True)
+class RemoteTagState:
+    exists: bool
+    tag_object_sha: str | None
+    commit_sha: str | None
+    is_annotated: bool
+
+
+@dataclass(frozen=True)
+class LocalTagState:
+    exists: bool
+    tag_object_sha: str | None
+    commit_sha: str | None
+    is_annotated: bool
 
 
 Runner = Callable[[list[str], pathlib.Path], CommandResult]
@@ -106,6 +129,174 @@ def validate_release_date(value: str) -> str:
     except ValueError as exc:
         raise ReleaseError(f"Invalid release date {value!r}; expected YYYY-MM-DD") from exc
     return parsed.isoformat()
+
+
+def sanitize_url(url: str) -> str:
+    """Remove any embedded credentials/userinfo before displaying a Git URL."""
+    raw = url.strip()
+    if not raw:
+        return ""
+    if "://" in raw:
+        parts = urlsplit(raw)
+        host = parts.hostname or ""
+        netloc = f"{host}:{parts.port}" if parts.port else host
+        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    scp = SCP_SSH_RE.fullmatch(raw)
+    if scp:
+        return f"{scp.group('host')}:{scp.group('path')}"
+    return raw
+
+
+def parse_github_repo_url(url: str) -> tuple[str, str]:
+    """Strictly parse a GitHub repository URL into ``(host, 'owner/repo')``.
+
+    Rejects non-GitHub hosts, unencrypted HTTP, query strings, fragments,
+    traversal segments, and extra path components.
+    """
+    raw = url.strip()
+    if not raw:
+        raise ReleaseError("Empty Git remote URL.")
+    if raw.lower() in DISABLED_PUSH_SENTINELS:
+        raise ReleaseError(f"Git push URL is intentionally disabled ({raw!r}).")
+
+    if "://" in raw:
+        parts = urlsplit(raw)
+        scheme = parts.scheme.lower()
+        if scheme not in {"https", "ssh"}:
+            raise ReleaseError(f"Unsupported Git remote scheme {scheme!r} in {sanitize_url(raw)!r}")
+        if parts.query or parts.fragment:
+            raise ReleaseError(f"Git remote URL must not contain query or fragment: {sanitize_url(raw)!r}")
+        host = (parts.hostname or "").lower()
+        if host != "github.com":
+            raise ReleaseError(f"Unexpected Git host {host!r}; expected 'github.com'")
+        if parts.port is not None and not ((scheme == "https" and parts.port == 443) or (scheme == "ssh" and parts.port == 22)):
+            raise ReleaseError(f"Unexpected port {parts.port} in Git remote URL")
+        raw_path = parts.path
+    else:
+        scp = SCP_SSH_RE.fullmatch(raw)
+        if not scp:
+            raise ReleaseError(f"Unsupported Git remote URL format: {sanitize_url(raw)!r}")
+        host = scp.group("host").lower()
+        if host != "github.com":
+            raise ReleaseError(f"Unexpected Git host {host!r}; expected 'github.com'")
+        raw_path = "/" + scp.group("path")
+
+    if "\\" in raw_path:
+        raise ReleaseError(f"Invalid backslash in Git remote URL: {sanitize_url(raw)!r}")
+    normalized = raw_path.strip("/")
+    if normalized.endswith(".git"):
+        normalized = normalized[:-4]
+    segments = [seg for seg in normalized.split("/") if seg]
+    if len(segments) != 2 or any(seg in {".", ".."} for seg in segments):
+        raise ReleaseError(
+            f"Git remote URL must reference an exact 'owner/repo' path on github.com: {sanitize_url(raw)!r}"
+        )
+    return host, f"{segments[0]}/{segments[1]}"
+
+
+def _verify_url_and_rewrites(
+    root: pathlib.Path,
+    runner: Runner,
+    url: str,
+    *,
+    expected_repo: str,
+    for_push: bool,
+) -> str:
+    """Verify ``url`` and any configured Git ``insteadOf``/``pushInsteadOf`` rewrites target ``expected_repo``."""
+    _host, parsed_repo = parse_github_repo_url(url)
+    if parsed_repo.lower() != expected_repo.lower():
+        raise ReleaseError(
+            f"Git remote URL {sanitize_url(url)!r} targets {parsed_repo!r}, "
+            f"not expected repository {expected_repo!r}."
+        )
+
+    cfg = runner(["git", "config", "--get-regexp", r"^url\..*\.(insteadOf|pushInsteadOf)$"], root)
+    if cfg.returncode not in (0, 1):
+        raise ReleaseError("Unable to inspect Git URL rewrite configuration.")
+    if cfg.returncode == 0 and cfg.stdout.strip():
+        allowed_keys = {"insteadof", "pushinsteadof"} if for_push else {"insteadof"}
+        for line in cfg.stdout.splitlines():
+            line = line.strip()
+            if not line or " " not in line:
+                continue
+            key, prefix = line.split(" ", 1)
+            key_lower = key.lower()
+            if not key_lower.startswith("url."):
+                continue
+            kind = key_lower.rsplit(".", 1)[-1]
+            if kind not in allowed_keys:
+                continue
+            replacement_base = key[4 : -(len(kind) + 1)]
+            if prefix and url.startswith(prefix):
+                rewritten = replacement_base + url[len(prefix) :]
+                try:
+                    _rw_host, rw_repo = parse_github_repo_url(rewritten)
+                except ReleaseError as exc:
+                    raise ReleaseError(
+                        f"Git URL rewrite ({kind}) redirects {sanitize_url(url)!r} to unsafe target "
+                        f"{sanitize_url(rewritten)!r}: {exc}"
+                    ) from exc
+                if rw_repo.lower() != expected_repo.lower():
+                    raise ReleaseError(
+                        f"Git URL rewrite ({kind}) redirects {sanitize_url(url)!r} to {rw_repo!r}, "
+                        f"not {expected_repo!r}."
+                    )
+    return sanitize_url(url)
+
+
+def resolve_tag_push_destination(
+    root: pathlib.Path,
+    runner: Runner,
+    *,
+    expected_repo: str,
+    push_url: str | None = None,
+    canonical_tag_push: bool = False,
+) -> tuple[str, str, str]:
+    """Validate fetch origin and effective tag push destination without changing git config.
+
+    Returns ``(push_target_arg, sanitized_push_display, sanitized_fetch_display)``.
+    """
+    fetch_res = runner(["git", "remote", "get-url", "--all", "origin"], root)
+    if fetch_res.returncode != 0:
+        raise ReleaseError("Unable to inspect origin fetch URL.")
+    fetch_urls = [line.strip() for line in fetch_res.stdout.splitlines() if line.strip()]
+    if len(fetch_urls) != 1:
+        raise ReleaseError(
+            f"Expected exactly 1 origin fetch URL, found {len(fetch_urls)}."
+        )
+    sanitized_fetch = _verify_url_and_rewrites(
+        root, runner, fetch_urls[0], expected_repo=expected_repo, for_push=False
+    )
+
+    if push_url and canonical_tag_push:
+        raise ReleaseError("Specify at most one of --push-url or --canonical-tag-push.")
+
+    if push_url or canonical_tag_push:
+        explicit = push_url.strip() if push_url else f"https://github.com/{expected_repo}.git"
+        sanitized_push = _verify_url_and_rewrites(
+            root, runner, explicit, expected_repo=expected_repo, for_push=True
+        )
+        return explicit, sanitized_push, sanitized_fetch
+
+    push_res = runner(["git", "remote", "get-url", "--push", "--all", "origin"], root)
+    if push_res.returncode != 0:
+        raise ReleaseError("Unable to inspect origin push URL.")
+    push_urls = [line.strip() for line in push_res.stdout.splitlines() if line.strip()]
+    if len(push_urls) != 1:
+        raise ReleaseError(
+            f"Refusing to publish: origin has {len(push_urls)} push destinations (expected exactly 1)."
+        )
+    raw_push = push_urls[0]
+    if raw_push.lower() in DISABLED_PUSH_SENTINELS:
+        raise ReleaseError(
+            f"origin pushurl is intentionally disabled ({raw_push!r}). "
+            f"Pass --canonical-tag-push / CANONICAL_TAG_PUSH=1 (or --push-url https://github.com/{expected_repo}.git) "
+            "to use an explicit canonical tag-only push route without modifying .git/config."
+        )
+    sanitized_push = _verify_url_and_rewrites(
+        root, runner, raw_push, expected_repo=expected_repo, for_push=True
+    )
+    return "origin", sanitized_push, sanitized_fetch
 
 
 def standalone_engine(root: pathlib.Path = ROOT) -> bool:
@@ -336,11 +527,9 @@ def render_release_notes(
     lines.append("License: MPL-2.0")
     lines.append("")
 
-    # Preserve curated prose and structured subsections from the reviewed changelog section.
     body_lines = section.body.splitlines()
     has_subheadings = any(line.startswith("### ") for line in body_lines)
     if has_subheadings:
-        # Emit any opening paragraph before the first ### under ## Summary.
         intro: list[str] = []
         rest_start = 0
         for idx, line in enumerate(body_lines):
@@ -357,7 +546,6 @@ def render_release_notes(
         if rest_text:
             lines.extend([rest_text, ""])
     else:
-        # Split opening summary prose from bullet list if both are present.
         bullet_idx = next(
             (i for i, line in enumerate(body_lines) if line.lstrip().startswith(("- ", "* "))),
             None,
@@ -386,24 +574,88 @@ def render_release_notes(
     return "\n".join(lines)
 
 
+def _check_local_tag(root: pathlib.Path, runner: Runner, tag: str) -> LocalTagState:
+    exists = runner(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], root)
+    if exists.returncode != 0:
+        return LocalTagState(exists=False, tag_object_sha=None, commit_sha=None, is_annotated=False)
+    obj_sha_res = runner(["git", "rev-parse", f"refs/tags/{tag}"], root)
+    obj_type = runner(["git", "cat-file", "-t", f"refs/tags/{tag}"], root)
+    is_annotated = obj_type.returncode == 0 and obj_type.stdout.strip() == "tag"
+    commit = runner(["git", "rev-parse", f"{tag}^{{commit}}"], root)
+    commit_sha = commit.stdout.strip() if commit.returncode == 0 else None
+    tag_obj_sha = obj_sha_res.stdout.strip() if (is_annotated and obj_sha_res.returncode == 0) else None
+    return LocalTagState(
+        exists=True,
+        tag_object_sha=tag_obj_sha,
+        commit_sha=commit_sha,
+        is_annotated=is_annotated,
+    )
+
+
+def _check_remote_tag(root: pathlib.Path, runner: Runner, remote_target: str, tag: str) -> RemoteTagState:
+    """Query remote tag state; distinguishes annotated peeled tags from lightweight tags."""
+    result = runner(
+        ["git", "ls-remote", "--tags", remote_target, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"],
+        root,
+    )
+    if result.returncode != 0:
+        raise ReleaseError(
+            f"Unable to query remote tags for {tag}: {(result.stderr or result.stdout).strip()}"
+        )
+    direct: str | None = None
+    peeled: str | None = None
+    for line in result.stdout.splitlines():
+        parts = line.strip().split()
+        if len(parts) != 2:
+            continue
+        sha, ref = parts
+        if ref == f"refs/tags/{tag}^{{}}":
+            peeled = sha
+        elif ref == f"refs/tags/{tag}":
+            direct = sha
+    if peeled:
+        return RemoteTagState(exists=True, tag_object_sha=direct, commit_sha=peeled, is_annotated=True)
+    if direct:
+        # No peeled ^{} ref means the remote tag is lightweight, not annotated.
+        return RemoteTagState(exists=True, tag_object_sha=None, commit_sha=direct, is_annotated=False)
+    return RemoteTagState(exists=False, tag_object_sha=None, commit_sha=None, is_annotated=False)
+
+
 def _check_version_progression(
     *,
     version: str,
     existing_tags: list[tuple[str, str]],
     root: pathlib.Path,
+    runner: Runner,
     allow_existing_tag: bool = False,
 ) -> tuple[str, str | None]:
-    """Return ``(release_kind, previous_tag)`` or fail closed on invalid progression."""
+    """Return ``(release_kind, previous_tag)`` and validate prior tag annotation and ancestry."""
     target_key = parse_semver(version)
     target_tag = tag_name(version, root)
     if not existing_tags:
         return "initial", None
 
+    # Verify all existing release tags are annotated (reject stale lightweight release tags).
+    for _, existing_name in existing_tags:
+        state = _check_local_tag(root, runner, existing_name)
+        if not state.is_annotated:
+            raise ReleaseError(
+                f"Existing release tag {existing_name} is lightweight, not annotated; "
+                "cannot validate release history."
+            )
+
     tag_map = {v: t for v, t in existing_tags}
     if version in tag_map:
         if allow_existing_tag:
             earlier = [t for v, t in existing_tags if parse_semver(v) < target_key]
-            return ("initial" if not earlier else "incremental"), (earlier[-1] if earlier else None)
+            prev = earlier[-1] if earlier else None
+            if prev:
+                anc = runner(["git", "merge-base", "--is-ancestor", f"{prev}^{{commit}}", "HEAD"], root)
+                if anc.returncode != 0:
+                    raise ReleaseError(
+                        f"Previous release tag {prev} is not an ancestor of HEAD."
+                    )
+            return ("initial" if not earlier else "incremental"), prev
         raise ReleaseError(
             f"Tag {target_tag} already exists. Published release tags are immutable and must never be rewritten."
         )
@@ -412,6 +664,12 @@ def _check_version_progression(
     if target_key <= parse_semver(highest_version):
         raise ReleaseError(
             f"Target version {version} must be greater than the latest published tag {highest_tag}."
+        )
+    anc = runner(["git", "merge-base", "--is-ancestor", f"{highest_tag}^{{commit}}", "HEAD"], root)
+    if anc.returncode != 0:
+        raise ReleaseError(
+            f"Previous published tag {highest_tag} is not an ancestor of HEAD; "
+            "reconcile main history before preparing or validating a new release."
         )
     return "incremental", highest_tag
 
@@ -437,7 +695,7 @@ def validate_release_state(
     skip_checks: bool = False,
     allow_existing_tag: bool = True,
 ) -> dict[str, Any]:
-    """Validate release metadata, changelog, release notes, tags, and engine checks."""
+    """Validate release metadata, status, dates, changelog, notes, tag ancestry, and checks."""
     ensure_git_repository(root, runner)
     ensure_no_forbidden_engine_dirs(root)
 
@@ -466,6 +724,11 @@ def validate_release_state(
         raise ReleaseError(
             f"VERSION.yml framework.version ({meta_version!r}) does not match VERSION ({target_version!r})."
         )
+    meta_status = str(framework.get("status") or "").strip()
+    if meta_status != "released":
+        raise ReleaseError(
+            f"VERSION.yml framework.status must be 'released', got {meta_status!r}."
+        )
 
     readme_version = read_readme_version(readme_path.read_text(encoding="utf-8"))
     if readme_version != target_version:
@@ -481,41 +744,50 @@ def validate_release_state(
         raise ReleaseError(f"CHANGELOG.md is missing a section for {target_version}.")
     validate_notes_body(section.body, version=target_version)
 
-    meta_date = framework.get("release_date")
-    if meta_date is not None:
-        meta_date_str = validate_release_date(str(meta_date).strip())
-        if section.date and section.date != meta_date_str:
-            raise ReleaseError(
-                f"VERSION.yml release_date ({meta_date_str}) does not match "
-                f"CHANGELOG.md heading date ({section.date}) for {target_version}."
-            )
-    else:
-        meta_date_str = section.date
-
     existing_tags = list_release_tags(root, runner)
     release_kind, previous_tag = _check_version_progression(
         version=target_version,
         existing_tags=existing_tags,
         root=root,
+        runner=runner,
         allow_existing_tag=allow_existing_tag,
     )
 
-    if release_kind == "incremental" and not meta_date_str:
+    raw_meta_date = framework.get("release_date")
+    meta_date_str = validate_release_date(str(raw_meta_date).strip()) if raw_meta_date is not None else None
+    changelog_date_str = validate_release_date(section.date) if section.date else None
+
+    if release_kind == "incremental":
+        if not meta_date_str:
+            raise ReleaseError(
+                f"Incremental release {target_version} requires framework.release_date in VERSION.yml."
+            )
+        if not changelog_date_str:
+            raise ReleaseError(
+                f"Incremental release {target_version} requires a dated heading '## {target_version} - YYYY-MM-DD' in CHANGELOG.md."
+            )
+        if meta_date_str != changelog_date_str:
+            raise ReleaseError(
+                f"VERSION.yml release_date ({meta_date_str}) does not match "
+                f"CHANGELOG.md heading date ({changelog_date_str}) for {target_version}."
+            )
+    elif meta_date_str and changelog_date_str and meta_date_str != changelog_date_str:
         raise ReleaseError(
-            f"Incremental release {target_version} requires a release_date in VERSION.yml and CHANGELOG.md."
+            f"VERSION.yml release_date ({meta_date_str}) does not match "
+            f"CHANGELOG.md heading date ({changelog_date_str}) for {target_version}."
         )
 
+    effective_date = meta_date_str or changelog_date_str
     target_tag = tag_name(target_version, root)
     existing_tag_commit: str | None = None
     if any(t == target_tag for _, t in existing_tags):
-        tag_type = runner(["git", "cat-file", "-t", target_tag], root)
-        if tag_type.returncode != 0 or tag_type.stdout.strip() != "tag":
+        local_state = _check_local_tag(root, runner, target_tag)
+        if not local_state.is_annotated:
             raise ReleaseError(f"Existing tag {target_tag} is not an annotated Git tag.")
-        tag_commit = runner(["git", "rev-parse", f"{target_tag}^{{commit}}"], root)
         head_commit = runner(["git", "rev-parse", "HEAD"], root)
-        if tag_commit.returncode != 0 or head_commit.returncode != 0:
+        if head_commit.returncode != 0 or not local_state.commit_sha:
             raise ReleaseError(f"Unable to verify existing tag {target_tag} against HEAD.")
-        existing_tag_commit = tag_commit.stdout.strip()
+        existing_tag_commit = local_state.commit_sha
         if existing_tag_commit != head_commit.stdout.strip():
             raise ReleaseError(
                 f"Existing tag {target_tag} resolves to {existing_tag_commit}, "
@@ -527,13 +799,13 @@ def validate_release_state(
         version=target_version,
         runner=runner,
         changelog_text=changelog_text,
-        release_date_override=meta_date_str,
+        release_date_override=effective_date,
     )
     run_engine_checks(root, runner, skip_checks=skip_checks)
 
     return {
         "version": target_version,
-        "release_date": meta_date_str,
+        "release_date": effective_date,
         "release_kind": release_kind,
         "tag": target_tag,
         "previous_tag": previous_tag,
@@ -572,6 +844,7 @@ def prepare_release(
         version=version,
         existing_tags=existing_tags,
         root=root,
+        runner=runner,
         allow_existing_tag=False,
     )
 
@@ -628,61 +901,128 @@ def prepare_release(
     }
 
 
-def _origin_matches_repo(remote_url: str, repo: str) -> bool:
-    cleaned = remote_url.strip().rstrip("/")
-    if cleaned.endswith(".git"):
-        cleaned = cleaned[:-4]
-    expected_https = f"github.com/{repo}".lower()
-    expected_ssh = f"github.com:{repo}".lower()
-    lower = cleaned.lower()
-    return lower.endswith(expected_https) or lower.endswith(expected_ssh)
-
-
-def _gh_api_json(root: pathlib.Path, runner: Runner, endpoint: str) -> tuple[int, Any, str]:
+def _gh_api_json(root: pathlib.Path, runner: Runner, endpoint: str) -> tuple[int, Any, str, bool]:
+    """Return ``(returncode, parsed_json_or_none, error_text, is_not_found)``."""
     result = runner(["gh", "api", endpoint], root)
     if result.returncode != 0:
-        return result.returncode, None, (result.stderr or result.stdout).strip()
+        err = (result.stderr or result.stdout).strip()
+        is_not_found = bool(re.search(r"\b404\b|not found", err, re.IGNORECASE))
+        return result.returncode, None, err, is_not_found
     try:
-        return 0, json.loads(result.stdout), ""
+        return 0, json.loads(result.stdout), "", False
     except json.JSONDecodeError as exc:
         raise ReleaseError(f"Invalid JSON from gh api {endpoint}: {exc}") from exc
 
 
-def _check_remote_tag(root: pathlib.Path, runner: Runner, tag: str) -> tuple[bool, str | None]:
-    """Return ``(exists, target_commit_sha_or_none)`` from origin without mutating remote."""
-    result = runner(["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"], root)
-    if result.returncode != 0:
+def _verify_remote_main_sha(root: pathlib.Path, runner: Runner, repo: str, branch: str, expected_sha: str) -> None:
+    code, branch_data, err, _ = _gh_api_json(root, runner, f"repos/{repo}/branches/{branch}")
+    if code != 0 or not isinstance(branch_data, dict):
+        raise ReleaseError(f"Unable to verify {repo} branch {branch}: {err}")
+    main_sha = str(((branch_data.get("commit") or {}).get("sha")) or "")
+    if main_sha != expected_sha:
         raise ReleaseError(
-            f"Unable to query origin tags for {tag}: {(result.stderr or result.stdout).strip()}"
+            f"Remote {branch} ({main_sha}) does not match EXPECTED_SHA ({expected_sha}). "
+            "Merge the reviewed release preparation PR into main first; never push main directly."
         )
-    direct: str | None = None
-    peeled: str | None = None
-    for line in result.stdout.splitlines():
-        parts = line.strip().split()
-        if len(parts) != 2:
+
+
+def _verify_required_ci(
+    root: pathlib.Path,
+    runner: Runner,
+    *,
+    repo: str,
+    branch: str,
+    expected_sha: str,
+    ci_workflow: str,
+    ci_job: str,
+) -> dict[str, Any]:
+    code, runs_data, err, _ = _gh_api_json(
+        root,
+        runner,
+        f"repos/{repo}/actions/runs?head_sha={expected_sha}&event=push&branch={branch}",
+    )
+    if code != 0 or not isinstance(runs_data, dict):
+        raise ReleaseError(f"Unable to verify push CI runs for {expected_sha}: {err}")
+    runs = runs_data.get("workflow_runs") or []
+    candidate_runs = [
+        run
+        for run in runs
+        if isinstance(run, dict)
+        and run.get("head_sha") == expected_sha
+        and run.get("event") == "push"
+        and run.get("head_branch") == branch
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+        and (not ci_workflow or str(run.get("name") or "") == ci_workflow)
+    ]
+    if not candidate_runs:
+        raise ReleaseError(
+            f"No successful completed push CI run ({ci_workflow}) found on {branch} for {expected_sha}. "
+            "Wait for main-branch CI to pass before tagging or releasing."
+        )
+
+    for run in candidate_runs:
+        run_id = run.get("id")
+        if run_id is None:
             continue
-        sha, ref = parts
-        if ref == f"refs/tags/{tag}^{{}}":
-            peeled = sha
-        elif ref == f"refs/tags/{tag}":
-            direct = sha
-    if peeled:
-        return True, peeled
-    if direct:
-        return True, direct
-    return False, None
+        j_code, jobs_data, j_err, _ = _gh_api_json(root, runner, f"repos/{repo}/actions/runs/{run_id}/jobs")
+        if j_code != 0 or not isinstance(jobs_data, dict):
+            raise ReleaseError(f"Unable to verify CI jobs for run {run_id}: {j_err}")
+        jobs = jobs_data.get("jobs") or []
+        matching_jobs = [
+            job
+            for job in jobs
+            if isinstance(job, dict)
+            and str(job.get("name") or "") == ci_job
+            and job.get("status") == "completed"
+            and job.get("conclusion") == "success"
+        ]
+        if matching_jobs:
+            return {"run_id": run_id, "job_name": ci_job, "job_id": matching_jobs[0].get("id")}
+
+    raise ReleaseError(
+        f"Completed push CI run(s) for {expected_sha} did not include a successful required job {ci_job!r}."
+    )
 
 
-def _check_local_tag(root: pathlib.Path, runner: Runner, tag: str) -> tuple[bool, str | None, bool]:
-    """Return ``(exists, target_commit_sha, is_annotated)``."""
-    exists = runner(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], root)
-    if exists.returncode != 0:
-        return False, None, False
-    obj_type = runner(["git", "cat-file", "-t", f"refs/tags/{tag}"], root)
-    is_annotated = obj_type.returncode == 0 and obj_type.stdout.strip() == "tag"
-    commit = runner(["git", "rev-parse", f"{tag}^{{commit}}"], root)
-    commit_sha = commit.stdout.strip() if commit.returncode == 0 else None
-    return True, commit_sha, is_annotated
+def _validate_tag_alignment(
+    *,
+    tag: str,
+    expected_sha: str,
+    local_state: LocalTagState,
+    remote_state: RemoteTagState,
+) -> None:
+    if local_state.exists:
+        if not local_state.is_annotated:
+            raise ReleaseError(
+                f"Existing local tag {tag} is lightweight, not annotated. Refusing to replace it."
+            )
+        if local_state.commit_sha != expected_sha:
+            raise ReleaseError(
+                f"Existing local tag {tag} points to {local_state.commit_sha}, not {expected_sha}. "
+                "Refusing to replace an immutable tag."
+            )
+    if remote_state.exists:
+        if not remote_state.is_annotated:
+            raise ReleaseError(
+                f"Existing remote tag {tag} is lightweight, not an annotated peeled tag. "
+                "Refusing to accept or replace it."
+            )
+        if remote_state.commit_sha != expected_sha:
+            raise ReleaseError(
+                f"Existing remote tag {tag} points to {remote_state.commit_sha}, not {expected_sha}. "
+                "Refusing to overwrite an immutable remote tag."
+            )
+        if (
+            local_state.exists
+            and local_state.tag_object_sha
+            and remote_state.tag_object_sha
+            and local_state.tag_object_sha != remote_state.tag_object_sha
+        ):
+            raise ReleaseError(
+                f"Local annotated tag {tag} ({local_state.tag_object_sha}) differs from immutable "
+                f"remote tag object ({remote_state.tag_object_sha})."
+            )
 
 
 def publish_release(
@@ -693,8 +1033,12 @@ def publish_release(
     publish: bool = False,
     expected_sha: str | None = None,
     repo: str = DEFAULT_PUBLIC_REPO,
+    expected_repo_id: int | None = None,
     branch: str = "main",
     ci_workflow: str = DEFAULT_CI_WORKFLOW,
+    ci_job: str = DEFAULT_CI_JOB,
+    push_url: str | None = None,
+    canonical_tag_push: bool = False,
     skip_checks: bool = False,
     check_remote_in_dry_run: bool = False,
 ) -> dict[str, Any]:
@@ -706,10 +1050,12 @@ def publish_release(
     ensure_git_repository(root, runner)
     ensure_no_forbidden_engine_dirs(root)
 
+    if expected_repo_id is None and repo.lower() == DEFAULT_PUBLIC_REPO.lower():
+        expected_repo_id = DEFAULT_PUBLIC_REPO_ID
+
     if expected_sha is not None and not SHA40_RE.fullmatch(expected_sha):
         raise ReleaseError(f"EXPECTED_SHA must be a 40-character lowercase hex SHA; got {expected_sha!r}")
 
-    # Validate local release metadata & notes first (metadata/notes only unless explicitly checking).
     status = runner(["git", "status", "--porcelain"], root)
     is_clean = status.returncode == 0 and not status.stdout.strip()
     head_res = runner(["git", "rev-parse", "HEAD"], root)
@@ -717,16 +1063,43 @@ def publish_release(
         raise ReleaseError("Unable to determine HEAD commit.")
     head_sha = head_res.stdout.strip()
 
-    remote_res = runner(["git", "remote", "get-url", "origin"], root)
-    origin_url = remote_res.stdout.strip() if remote_res.returncode == 0 else ""
-    origin_ok = bool(origin_url) and _origin_matches_repo(origin_url, repo)
+    push_target_arg: str | None = None
+    sanitized_push_url = ""
+    sanitized_fetch_url = ""
+    remote_config_error: str | None = None
+    try:
+        push_target_arg, sanitized_push_url, sanitized_fetch_url = resolve_tag_push_destination(
+            root,
+            runner,
+            expected_repo=repo,
+            push_url=push_url,
+            canonical_tag_push=canonical_tag_push,
+        )
+    except ReleaseError as exc:
+        if publish:
+            raise
+        remote_config_error = str(exc)
 
     local_tag = tag_name(version, root)
-    local_tag_exists, local_tag_commit, local_tag_annotated = _check_local_tag(root, runner, local_tag)
+    local_state = _check_local_tag(root, runner, local_tag)
 
-    # Try metadata & notes validation; in dry-run, still check metadata/notes strictly
-    # unless the release metadata has not yet been prepared (then report cleanly).
-    metadata_errors: list[str] = []
+    unmet_conditions: list[str] = []
+    if not is_clean:
+        unmet_conditions.append("Working tree is not clean.")
+    if remote_config_error:
+        unmet_conditions.append(remote_config_error)
+    if not expected_sha:
+        unmet_conditions.append("EXPECTED_SHA is not set (required for PUBLISH=1).")
+    elif head_sha != expected_sha:
+        unmet_conditions.append(f"Local HEAD ({head_sha}) does not match EXPECTED_SHA ({expected_sha}).")
+    if local_state.exists:
+        if not local_state.is_annotated:
+            unmet_conditions.append(f"Local tag {local_tag} is lightweight, not annotated.")
+        elif expected_sha and local_state.commit_sha != expected_sha:
+            unmet_conditions.append(
+                f"Local tag {local_tag} points to {local_state.commit_sha}, not EXPECTED_SHA ({expected_sha})."
+            )
+
     notes_text: str | None = None
     release_kind = "incremental"
     previous_tag: str | None = None
@@ -744,8 +1117,7 @@ def publish_release(
     except ReleaseError as exc:
         if publish:
             raise
-        metadata_errors.append(str(exc))
-        # In dry-run, if Unreleased has content, preview what notes would look like once prepared.
+        unmet_conditions.append(str(exc))
         changelog_path = root / "CHANGELOG.md"
         if changelog_path.is_file():
             changelog_text = changelog_path.read_text(encoding="utf-8")
@@ -770,16 +1142,32 @@ def publish_release(
     if not publish:
         remote_summary: dict[str, Any] = {"checked": False}
         if check_remote_in_dry_run:
-            code, repo_data, err = _gh_api_json(root, runner, f"repos/{repo}")
+            code, repo_data, err, _ = _gh_api_json(root, runner, f"repos/{repo}")
             remote_summary["checked"] = True
             if code == 0 and isinstance(repo_data, dict):
                 remote_summary["repo_full_name"] = repo_data.get("full_name")
+                remote_summary["repo_id"] = repo_data.get("id")
                 remote_summary["repo_private"] = repo_data.get("private")
+                if expected_repo_id is not None and repo_data.get("id") != expected_repo_id:
+                    unmet_conditions.append(
+                        f"GitHub repository ID ({repo_data.get('id')}) does not match expected ID ({expected_repo_id})."
+                    )
+                if repo_data.get("private") is not False:
+                    unmet_conditions.append(f"GitHub repository {repo} is not public.")
             else:
                 remote_summary["repo_error"] = err
+                unmet_conditions.append(f"Unable to verify remote GitHub repository: {err}")
+        else:
+            unmet_conditions.append(
+                "Live GitHub repository ID, remote main SHA, push CI workflow/job, and remote tag checks "
+                "are not verified in offline dry-run."
+            )
+
         return {
             "mode": "dry_run",
+            "ready_to_publish": False,
             "repo": repo,
+            "expected_repo_id": expected_repo_id,
             "branch": branch,
             "version": version,
             "tag": local_tag,
@@ -788,137 +1176,140 @@ def publish_release(
             "head_sha": head_sha,
             "expected_sha": expected_sha,
             "clean_tree": is_clean,
-            "origin_ok": origin_ok,
-            "origin_url": origin_url,
-            "local_tag_exists": local_tag_exists,
-            "local_tag_commit": local_tag_commit,
-            "local_tag_annotated": local_tag_annotated,
-            "metadata_errors": metadata_errors,
+            "fetch_url": sanitized_fetch_url,
+            "push_url": sanitized_push_url,
+            "local_tag_exists": local_state.exists,
+            "local_tag_commit": local_state.commit_sha,
+            "local_tag_annotated": local_state.is_annotated,
+            "unmet_conditions": unmet_conditions,
             "notes_preview": notes_text,
             "remote_summary": remote_summary,
         }
 
     # --- LIVE PUBLISH GUARDS (all fail-closed before any mutation) ---
+    assert push_target_arg is not None
     if not expected_sha:
         raise ReleaseError(
             "PUBLISH=1 requires EXPECTED_SHA=<40-char main commit SHA>. "
             "Run dry-run first and pass the exact reviewed main commit."
         )
+    if expected_repo_id is None:
+        raise ReleaseError(
+            f"PUBLISH=1 requires --expected-repo-id for non-default repository {repo!r}."
+        )
     if not is_clean:
         raise ReleaseError("Working tree must be clean before publishing a release.")
-    if not origin_ok:
-        raise ReleaseError(
-            f"origin remote ({origin_url!r}) does not match expected public repository {repo!r}."
-        )
     if head_sha != expected_sha:
         raise ReleaseError(
             f"Local HEAD ({head_sha}) does not match EXPECTED_SHA ({expected_sha}). "
             f"Check out the approved {branch} revision before publishing."
         )
 
-    # 1. Verify GitHub repository identity and public visibility.
-    code, repo_data, err = _gh_api_json(root, runner, f"repos/{repo}")
+    # 1. Verify exact GitHub repository identity (full_name, stable numeric ID, public visibility).
+    code, repo_data, err, _ = _gh_api_json(root, runner, f"repos/{repo}")
     if code != 0 or not isinstance(repo_data, dict):
         raise ReleaseError(f"Unable to verify target GitHub repository {repo}: {err}")
     if str(repo_data.get("full_name") or "").lower() != repo.lower():
         raise ReleaseError(f"Repository mismatch: expected {repo}, got {repo_data.get('full_name')!r}")
+    if repo_data.get("id") != expected_repo_id:
+        raise ReleaseError(
+            f"Repository ID mismatch for {repo}: expected {expected_repo_id}, got {repo_data.get('id')!r}."
+        )
     if repo_data.get("private") is not False:
         raise ReleaseError(f"Refusing to publish public engine release to non-public repository {repo}.")
 
-    # 2. Verify main branch HEAD on GitHub matches EXPECTED_SHA.
-    code, branch_data, err = _gh_api_json(root, runner, f"repos/{repo}/branches/{branch}")
-    if code != 0 or not isinstance(branch_data, dict):
-        raise ReleaseError(f"Unable to verify {repo} branch {branch}: {err}")
-    main_sha = str(((branch_data.get("commit") or {}).get("sha")) or "")
-    if main_sha != expected_sha:
-        raise ReleaseError(
-            f"Remote {branch} ({main_sha}) does not match EXPECTED_SHA ({expected_sha}). "
-            "Merge the reviewed release preparation PR into main first; never push main directly."
-        )
+    # 2. Verify remote main branch HEAD matches EXPECTED_SHA.
+    _verify_remote_main_sha(root, runner, repo, branch, expected_sha)
 
-    # 3. Verify successful push CI workflow run on main for EXPECTED_SHA.
-    code, runs_data, err = _gh_api_json(
+    # 3. Verify successful push CI workflow AND required job on main for EXPECTED_SHA.
+    ci_info = _verify_required_ci(
         root,
         runner,
-        f"repos/{repo}/actions/runs?head_sha={expected_sha}&event=push&branch={branch}",
+        repo=repo,
+        branch=branch,
+        expected_sha=expected_sha,
+        ci_workflow=ci_workflow,
+        ci_job=ci_job,
     )
-    if code != 0 or not isinstance(runs_data, dict):
-        raise ReleaseError(f"Unable to verify push CI runs for {expected_sha}: {err}")
-    runs = runs_data.get("workflow_runs") or []
-    matching_green = [
-        run
-        for run in runs
-        if isinstance(run, dict)
-        and run.get("head_sha") == expected_sha
-        and run.get("event") == "push"
-        and run.get("head_branch") == branch
-        and run.get("status") == "completed"
-        and run.get("conclusion") == "success"
-        and (not ci_workflow or str(run.get("name") or "") == ci_workflow)
-    ]
-    if not matching_green:
-        raise ReleaseError(
-            f"No successful completed push CI run ({ci_workflow}) found on {branch} for {expected_sha}. "
-            "Wait for main-branch CI to pass before tagging or releasing."
-        )
 
     # 4. Run full local checks unless explicitly skipped.
     run_engine_checks(root, runner, skip_checks=skip_checks)
 
-    # 5. Inspect local and remote tags cleanly (immutable; support partial-completion retry).
-    if local_tag_exists:
-        if not local_tag_annotated:
-            raise ReleaseError(
-                f"Existing local tag {local_tag} is lightweight, not annotated. Refusing to replace it."
-            )
-        if local_tag_commit != expected_sha:
-            raise ReleaseError(
-                f"Existing local tag {local_tag} points to {local_tag_commit}, not {expected_sha}. "
-                "Refusing to replace an immutable tag."
-            )
+    # 5. Re-check remote main + tag alignment immediately before any tag mutation.
+    _verify_remote_main_sha(root, runner, repo, branch, expected_sha)
+    remote_state = _check_remote_tag(root, runner, push_target_arg, local_tag)
+    _validate_tag_alignment(
+        tag=local_tag,
+        expected_sha=expected_sha,
+        local_state=local_state,
+        remote_state=remote_state,
+    )
 
-    remote_tag_exists, remote_tag_commit = _check_remote_tag(root, runner, local_tag)
-    if remote_tag_exists and remote_tag_commit != expected_sha:
-        raise ReleaseError(
-            f"Existing remote tag {local_tag} points to {remote_tag_commit}, not {expected_sha}. "
-            "Refusing to overwrite an immutable remote tag."
-        )
-
-    tag_action = "verified_existing"
-    if not local_tag_exists:
-        create_tag = runner(
-            ["git", "tag", "-a", local_tag, "-m", f"BookWorks {local_tag}", expected_sha],
-            root,
-        )
-        if create_tag.returncode != 0:
-            raise ReleaseError(
-                f"Failed to create annotated tag {local_tag}: {(create_tag.stderr or create_tag.stdout).strip()}"
+    if remote_state.exists:
+        # Never fabricate a new local tag object when an immutable annotated remote tag exists.
+        tag_action = "verified_existing" if local_state.exists else "verified_existing_remote"
+    else:
+        if not local_state.exists:
+            create_tag = runner(
+                ["git", "tag", "-a", local_tag, "-m", f"BookWorks {local_tag}", expected_sha],
+                root,
             )
-        tag_action = "created_and_pushed" if not remote_tag_exists else "created_local_matching_remote"
-
-    if not remote_tag_exists:
-        push_tag = runner(["git", "push", "origin", f"refs/tags/{local_tag}"], root)
-        if push_tag.returncode != 0:
-            raise ReleaseError(
-                f"Failed to push tag {local_tag}: {(push_tag.stderr or push_tag.stdout).strip()}"
-            )
-        if tag_action == "verified_existing":
+            if create_tag.returncode != 0:
+                raise ReleaseError(
+                    f"Failed to create annotated tag {local_tag}: {(create_tag.stderr or create_tag.stdout).strip()}"
+                )
+            tag_action = "created_and_pushed"
+        else:
             tag_action = "pushed_existing_local"
 
-    # 6. Check existing GitHub release (safe partial-completion recovery).
-    code, existing_release, _err = _gh_api_json(root, runner, f"repos/{repo}/releases/tags/{local_tag}")
+        # Final pre-push re-check of remote main and remote tag before pushing.
+        _verify_remote_main_sha(root, runner, repo, branch, expected_sha)
+        recheck_remote = _check_remote_tag(root, runner, push_target_arg, local_tag)
+        if recheck_remote.exists:
+            _validate_tag_alignment(
+                tag=local_tag,
+                expected_sha=expected_sha,
+                local_state=_check_local_tag(root, runner, local_tag),
+                remote_state=recheck_remote,
+            )
+            tag_action = "verified_existing"
+        else:
+            push_tag = runner(["git", "push", push_target_arg, f"refs/tags/{local_tag}"], root)
+            if push_tag.returncode != 0:
+                raise ReleaseError(
+                    f"Failed to push tag {local_tag}: {(push_tag.stderr or push_tag.stdout).strip()}"
+                )
+
+    # 6. Check existing GitHub release; distinguish 404 from API/auth/server failures.
+    code, existing_release, err, is_not_found = _gh_api_json(
+        root, runner, f"repos/{repo}/releases/tags/{local_tag}"
+    )
     if code == 0 and isinstance(existing_release, dict):
         return {
             "mode": "published",
             "repo": repo,
+            "repo_id": expected_repo_id,
             "version": version,
             "tag": local_tag,
             "commit_sha": expected_sha,
-            "ci_run_id": matching_green[0].get("id"),
+            "ci_run_id": ci_info["run_id"],
+            "ci_job": ci_info["job_name"],
             "tag_action": tag_action,
             "release_action": "already_exists",
             "release_url": existing_release.get("html_url"),
         }
+    if not is_not_found:
+        raise ReleaseError(
+            f"Unexpected GitHub API error checking existing release {local_tag}: {err}"
+        )
+
+    # Re-verify remote main and remote annotated tag immediately before creating GitHub release.
+    _verify_remote_main_sha(root, runner, repo, branch, expected_sha)
+    final_remote_tag = _check_remote_tag(root, runner, push_target_arg, local_tag)
+    if not final_remote_tag.exists or not final_remote_tag.is_annotated or final_remote_tag.commit_sha != expected_sha:
+        raise ReleaseError(
+            f"Pre-release verification failed: remote annotated tag {local_tag} does not resolve to {expected_sha}."
+        )
 
     assert notes_text is not None
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -948,10 +1339,12 @@ def publish_release(
     return {
         "mode": "published",
         "repo": repo,
+        "repo_id": expected_repo_id,
         "version": version,
         "tag": local_tag,
         "commit_sha": expected_sha,
-        "ci_run_id": matching_green[0].get("id"),
+        "ci_run_id": ci_info["run_id"],
+        "ci_job": ci_info["job_name"],
         "tag_action": tag_action,
         "release_action": "created",
         "release_url": create_rel.stdout.strip() or f"https://github.com/{repo}/releases/tag/{local_tag}",
@@ -978,7 +1371,7 @@ def _print_prepare_summary(result: dict[str, Any], root: pathlib.Path) -> None:
 
     if standalone_engine(root):
         print("\nNext steps (reviewed pull-request workflow):")
-        print(f"  1. Review diffs:       git diff -- VERSION VERSION.yml README.md CHANGELOG.md")
+        print("  1. Review diffs:       git diff -- VERSION VERSION.yml README.md CHANGELOG.md")
         print(f"  2. Preview notes:      make release-notes VERSION={version}")
         print(f"  3. Validate release:   make release-check VERSION={version}")
         print(f"  4. Commit on a branch: git switch -c release/{tag}")
@@ -989,7 +1382,7 @@ def _print_prepare_summary(result: dict[str, Any], root: pathlib.Path) -> None:
         print("     Do not push directly to main, force-push, or create a top-level releases/ directory.")
         print("  6. After main CI succeeds for the merged commit, inspect the release plan:")
         print("                         git switch main && git pull --ff-only origin main")
-        print(f"                         make release VERSION={version}")
+        print(f"                         make release VERSION={version} EXPECTED_SHA=$(git rev-parse HEAD)")
         print("  7. Publish the annotated tag and GitHub release only with explicit operator opt-in:")
         print(f"                         make release VERSION={version} PUBLISH=1 EXPECTED_SHA=$(git rev-parse HEAD)")
     else:
@@ -1002,7 +1395,8 @@ def _print_publish_dry_run(result: dict[str, Any]) -> None:
     version = result["version"]
     tag = result["tag"]
     print(f"\nBookWorks release DRY RUN for {tag} (no tag created, nothing pushed or published).")
-    print(f"  Target repo:      {result['repo']} (branch: {result['branch']})")
+    print("  Readiness:        NOT READY FOR PUBLICATION (dry-run only; review unmet conditions below)")
+    print(f"  Target repo:      {result['repo']} (expected ID: {result['expected_repo_id']}, branch: {result['branch']})")
     print(f"  Release kind:     {result['release_kind']}")
     if result["previous_tag"]:
         print(f"  Previous tag:     {result['previous_tag']}")
@@ -1011,7 +1405,8 @@ def _print_publish_dry_run(result: dict[str, Any]) -> None:
         match = "MATCH" if result["head_sha"] == result["expected_sha"] else "MISMATCH"
         print(f"  EXPECTED_SHA:     {result['expected_sha']} ({match})")
     print(f"  Clean checkout:   {'yes' if result['clean_tree'] else 'NO'}")
-    print(f"  Origin matches:   {'yes' if result['origin_ok'] else 'NO'} ({result['origin_url'] or 'unset'})")
+    print(f"  Origin fetch URL: {result['fetch_url'] or 'invalid/unverified'}")
+    print(f"  Tag push target:  {result['push_url'] or 'invalid/disabled'}")
     if result["local_tag_exists"]:
         print(
             f"  Local tag {tag}:  exists -> {result['local_tag_commit']} "
@@ -1020,12 +1415,9 @@ def _print_publish_dry_run(result: dict[str, Any]) -> None:
     else:
         print(f"  Local tag {tag}:  not created yet")
 
-    if result["metadata_errors"]:
-        print("\nRelease metadata / changelog checks not yet satisfied:")
-        for err in result["metadata_errors"]:
-            print(f"  - {err}")
-    else:
-        print("\nRelease metadata and changelog checks: PASS")
+    print("\nUnmet publication readiness conditions:")
+    for item in result["unmet_conditions"]:
+        print(f"  - {item}")
 
     if result["notes_preview"]:
         print("\n--- Deterministic Markdown release notes preview ---")
@@ -1033,8 +1425,9 @@ def _print_publish_dry_run(result: dict[str, Any]) -> None:
         print("--- End release notes preview ---")
 
     print("\nGuarded operator publication command (run only after main merge + green push CI):")
-    sha_hint = result["expected_sha"] or result["head_sha"]
+    sha_hint = result["expected_sha"] or "<approved-main-sha>"
     print(f"  make release VERSION={version} PUBLISH=1 EXPECTED_SHA={sha_hint}")
+    print("  (If origin pushurl is intentionally disabled, add CANONICAL_TAG_PUSH=1 without changing .git/config.)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1042,7 +1435,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_prep = sub.add_parser("prepare", help="Prepare release metadata and changelog without committing or tagging.")
-    p_prep.add_argument("--version", required=True, help="Semantic version, e.g. 1.0.1")
+    p_prep.add_argument("--version", required=True, help="Semantic version, e.g. 1.1.0")
     p_prep.add_argument("--release-date", default=dt.date.today().isoformat(), help="ISO date YYYY-MM-DD")
     p_prep.add_argument("--status", help="Optional framework status written to VERSION.yml")
     p_prep.add_argument("--allow-dirty", action="store_true")
@@ -1061,12 +1454,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--root", type=pathlib.Path, default=ROOT)
 
     p_pub = sub.add_parser("publish", help="Dry-run plan (default) or guarded tag and GitHub release publication.")
-    p_pub.add_argument("--version", required=True, help="Semantic version, e.g. 1.0.1")
+    p_pub.add_argument("--version", required=True, help="Semantic version, e.g. 1.1.0")
     p_pub.add_argument("--publish", action="store_true", help="Actually create tag and publish GitHub release.")
     p_pub.add_argument("--expected-sha", help="Exact 40-char approved main commit SHA (required with --publish).")
     p_pub.add_argument("--repo", default=DEFAULT_PUBLIC_REPO, help="Expected GitHub owner/name.")
+    p_pub.add_argument("--expected-repo-id", type=int, help="Expected stable numeric GitHub repository ID.")
     p_pub.add_argument("--branch", default="main", help="Approved release branch (default: main).")
     p_pub.add_argument("--ci-workflow", default=DEFAULT_CI_WORKFLOW, help="Required GitHub Actions workflow name.")
+    p_pub.add_argument("--ci-job", default=DEFAULT_CI_JOB, help="Required GitHub Actions job name.")
+    p_pub.add_argument("--push-url", help="Explicit validated GitHub tag-only push URL (does not alter .git/config).")
+    p_pub.add_argument(
+        "--canonical-tag-push",
+        action="store_true",
+        help="Push tag to canonical https://github.com/<repo>.git without modifying a disabled origin pushurl.",
+    )
     p_pub.add_argument("--skip-checks", action="store_true", help="Skip redundant local make test/examples.")
     p_pub.add_argument("--check-remote", action="store_true", help="Also query GitHub repo metadata in dry-run.")
     p_pub.add_argument("--root", type=pathlib.Path, default=ROOT)
@@ -1076,7 +1477,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None, *, runner: Runner = default_runner) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
-    # Backward compatibility: `release_bookworks.py --version X.Y.Z ...` maps to `prepare`.
     if raw_argv and raw_argv[0].startswith("-") and raw_argv[0] not in {"-h", "--help"}:
         raw_argv = ["prepare", *raw_argv]
 
@@ -1139,8 +1539,12 @@ def main(argv: list[str] | None = None, *, runner: Runner = default_runner) -> i
                 publish=args.publish,
                 expected_sha=args.expected_sha,
                 repo=args.repo,
+                expected_repo_id=args.expected_repo_id,
                 branch=args.branch,
                 ci_workflow=args.ci_workflow,
+                ci_job=args.ci_job,
+                push_url=args.push_url,
+                canonical_tag_push=args.canonical_tag_push,
                 skip_checks=args.skip_checks,
                 check_remote_in_dry_run=args.check_remote,
             )
