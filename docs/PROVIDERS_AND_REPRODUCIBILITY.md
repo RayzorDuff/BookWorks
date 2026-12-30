@@ -98,6 +98,14 @@ Safety guards enforced by `reconstruct_provider_data.py`:
 - **Restricted to dry-run / offline synthetic fixtures:** `--execute` via CLI
   is rejected until upstream providers enforce streaming transfer, timeout,
   and rate limits.
+- **Trusted test-only fixture interface:** programmatic execution via
+  `reconstruct_stage(..., execute=True, synthetic_mode=True, providers={...})`
+  is a trusted test-only interface that **requires** an explicitly injected,
+  non-empty mapping of offline `AcquisitionProvider` test doubles. Passing
+  `providers=None`, an empty mapping, or any production provider class from
+  `shared.providers.*` fails closed before provider selection or any staging
+  mutation; the synthetic execution path never selects `provider_registry()`.
+  Injected fixtures run in-process and must be trusted test code.
 - **Non-replayable exclusions cannot be overridden:** original providers
   (`gmail`, `manual`), original document types, restricted privacy
   sensitivities, unapproved operations, and credential/traversal parameters are

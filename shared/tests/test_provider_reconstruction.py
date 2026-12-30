@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 from jsonschema import Draft202012Validator
@@ -197,6 +198,78 @@ class ProviderReconstructionTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn("restricted pilot", proc.stderr)
+
+    def test_synthetic_execution_refuses_missing_or_production_registry_and_succeeds_with_injected_fixture(self) -> None:
+        from providers.usgs_3dep import USGS3DEPProvider
+
+        real_target = rpd.ReconstructionTarget(
+            record_id="usgs-point",
+            classification="provider_reproducible",
+            provider="usgs-3dep",
+            operation="query_point",
+            parameters={"point": [-105.0, 40.0]},
+        )
+
+        # 1. providers=None MUST fail closed before calling provider_registry() or touching staging.
+        with patch.object(rpd, "provider_registry", side_effect=AssertionError("production registry must not be called")):
+            with self.assertRaisesRegex(rpd.ReconstructionError, "explicitly injected non-empty offline fixture registry"):
+                rpd.reconstruct_stage(
+                    [real_target],
+                    staging_root=self.staging,
+                    protected_roots=[self.protected],
+                    execute=True,
+                    synthetic_mode=True,
+                    providers=None,
+                )
+            self.assertFalse(self.staging.exists())
+
+            # 2. Empty providers={} MUST also fail closed before staging mutation.
+            with self.assertRaisesRegex(rpd.ReconstructionError, "explicitly injected non-empty offline fixture registry"):
+                rpd.reconstruct_stage(
+                    [real_target],
+                    staging_root=self.staging,
+                    protected_roots=[self.protected],
+                    execute=True,
+                    synthetic_mode=True,
+                    providers={},
+                )
+            self.assertFalse(self.staging.exists())
+
+            # 3. Passing a real production provider instance in synthetic_mode MUST fail closed.
+            with self.assertRaisesRegex(rpd.ReconstructionError, "Refusing to execute production provider"):
+                rpd.reconstruct_stage(
+                    [real_target],
+                    staging_root=self.staging,
+                    protected_roots=[self.protected],
+                    execute=True,
+                    synthetic_mode=True,
+                    providers={"usgs-3dep": USGS3DEPProvider()},
+                )
+            self.assertFalse(self.staging.exists())
+
+            # 4. Explicitly injected offline synthetic fixture succeeds without ever touching provider_registry().
+            payload = b'{"elevation_m": 1609.3}\n'
+            sha = hashlib.sha256(payload).hexdigest()
+            fixture = SyntheticMultiOutputProvider({"elev.json": payload})
+            syn_target = rpd.ReconstructionTarget(
+                record_id="injected-ok",
+                classification="provider_reproducible",
+                provider="synthetic-bundle",
+                operation="query_point",
+                parameters={"point": [-105.0, 40.0]},
+                expected_outputs={"elev.json": {"sha256": sha, "size_bytes": len(payload)}},
+            )
+            report = rpd.reconstruct_stage(
+                [syn_target],
+                staging_root=self.staging,
+                protected_roots=[self.protected],
+                execute=True,
+                synthetic_mode=True,
+                providers={"synthetic-bundle": fixture},
+            )
+            self.assertEqual(report["counts_by_status"]["verified_exact"], 1)
+            self.assertEqual(len(fixture.calls), 1)
+            self.assertTrue((self.staging / "work" / "injected-ok" / "elev.json").is_file())
 
     def test_protects_configured_workspaces_symlinks_inputs_and_existing_reports(self) -> None:
         collection = self.base / "col"

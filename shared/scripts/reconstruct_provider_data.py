@@ -762,6 +762,40 @@ def _enforce_target_eligibility(
     return "provider_reproducible", notes
 
 
+def _validate_offline_fixture_registry(providers: Any) -> dict[str, AcquisitionProvider]:
+    """Validate an explicitly injected offline fixture registry for trusted test-only execution.
+
+    Refuses ``None``, empty mappings, non-provider values, and production provider classes
+    defined under ``providers.*`` / ``shared.providers.*`` before any lookup or staging write.
+    """
+    if not isinstance(providers, dict) or not providers:
+        raise ReconstructionError(
+            "Synthetic execution requires an explicitly injected non-empty offline fixture "
+            "registry (providers={...}); the production provider registry cannot be selected."
+        )
+    validated: dict[str, AcquisitionProvider] = {}
+    for name, provider in providers.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ReconstructionError("Offline fixture registry keys must be non-empty strings.")
+        if not isinstance(provider, AcquisitionProvider):
+            raise ReconstructionError(
+                f"Offline fixture registry entry {name!r} must be an AcquisitionProvider instance."
+            )
+        module_name = type(provider).__module__ or ""
+        if (
+            module_name == "providers"
+            or module_name.startswith("providers.")
+            or module_name == "shared.providers"
+            or module_name.startswith("shared.providers.")
+        ):
+            raise ReconstructionError(
+                f"Refusing to execute production provider {type(provider).__name__!r} "
+                f"({module_name}) in synthetic_mode; inject an offline test fixture instead."
+            )
+        validated[name] = provider
+    return validated
+
+
 def reconstruct_stage(
     targets: list[ReconstructionTarget],
     *,
@@ -777,9 +811,16 @@ def reconstruct_stage(
 ) -> dict[str, Any]:
     """Run the restricted non-destructive reconstruction pilot and return a verification report.
 
-    Live upstream execution (``execute=True`` without ``synthetic_mode=True``) is
-    explicitly rejected until upstream providers implement enforceable streaming
-    transfer-byte, timeout, and rate bounds.
+    Execution contract:
+      - ``execute=False`` (default): dry-run planning only; may inspect ``provider_registry()``
+        metadata when ``providers`` is omitted, and performs zero acquisitions or staging writes.
+      - ``execute=True, synthetic_mode=False``: rejected in this restricted pilot because
+        upstream providers do not yet enforce streaming transfer-byte, timeout, and rate bounds.
+      - ``execute=True, synthetic_mode=True``: trusted test-only fixture interface. Requires an
+        explicitly injected non-empty ``providers`` mapping of offline test fixtures; never falls
+        back to ``provider_registry()`` and rejects production ``shared.providers.*`` classes
+        before any provider lookup or staging mutation. Injected fixtures execute in-process and
+        must be trusted test doubles.
     """
     active_bounds = bounds or ExecutionBounds()
     active_bounds.validate()
@@ -792,7 +833,12 @@ def reconstruct_stage(
             "Run in dry-run mode or with offline synthetic fixtures."
         )
 
-    registry = providers if providers is not None else provider_registry()
+    if execute:
+        # Synthetic execution path: never touch the production provider registry.
+        registry = _validate_offline_fixture_registry(providers)
+    else:
+        registry = providers if providers is not None else provider_registry()
+
     clock = now_factory or (lambda: datetime.now(timezone.utc))
     mode = "dry_run" if not execute else "synthetic_fixture"
 
