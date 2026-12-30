@@ -70,6 +70,10 @@ features:
     example: Makefile
     tests:
     - shared/tests/test_release_bookworks.py
+  provider-reconstruction:
+    example: shared/scripts/reconstruct_provider_data.py
+    tests:
+    - shared/tests/test_provider_reconstruction.py
 providers:
   arcgis-rest:
     operations:
@@ -532,3 +536,4 @@ limitations:
 - 'print packaging: the example draws its own component books; renderer output is not checked for print readiness.'
 - 'gmail: no live mailbox is ever used by examples or CI.'
 - 'provider layout-change detection is tested on synthetic pages only; no live comparison.'
+- 'provider-reconstruction: staged pilot uses synthetic offline data and imagery fixtures; live upstream reconstruction requires explicit operator approval.'
