@@ -91,7 +91,7 @@ class FakePublishHarness:
         self.head_sha = _git(repo, "rev-parse", "HEAD")
         self.github_repo = github_repo or {
             "full_name": "RayzorDuff/BookWorks",
-            "id": 1516039577,
+            "id": 9990001,
             "private": False,
         }
         self.main_sha = main_sha or self.head_sha
@@ -390,7 +390,7 @@ class GuardedPublishTests(unittest.TestCase):
         # Private repo rejected.
         private_harness = FakePublishHarness(
             self.repo,
-            github_repo={"full_name": "RayzorDuff/BookWorks", "id": 1516039577, "private": True},
+            github_repo={"full_name": "RayzorDuff/BookWorks", "id": 9990001, "private": True},
         )
         with self.assertRaisesRegex(rb.ReleaseError, "non-public"):
             rb.publish_release(
