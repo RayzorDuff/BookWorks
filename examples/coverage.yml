@@ -38,11 +38,13 @@ features:
     tests:
     - shared/tests/test_examples.py
     - shared/tests/test_asset_workspaces.py
+    - shared/tests/test_attachment_portability.py
     - shared/tests/test_check_source_assets.py
   email-and-attachments:
     example: examples/evidence/sources/email
     tests:
     - shared/tests/test_examples.py
+    - shared/tests/test_attachment_portability.py
     - shared/tests/test_gmail_auth.py
     - shared/tests/test_gmail_source_overlap.py
     - shared/tests/test_email_source_definitions.py

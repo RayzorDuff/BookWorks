@@ -16,12 +16,12 @@ export PYTHONPATH := $(CURDIR)/shared/scripts:$(CURDIR)/shared/extensions:$(ENGI
 export PYTHONDONTWRITEBYTECODE := 1
 SCRIPTS := $(ENGINE)/shared/scripts
 
-.PHONY: help setup doctor list validate build build-book build-book-style test check-source-assets validate-assets
+.PHONY: help setup doctor list validate build build-book build-book-style test check-source-assets validate-assets audit-assets
 .PHONY: assets-inventory assets-archive assets-materialize assets-verify
 .PHONY: clean distclean update-deps ci milestone-parcel-maps composite release-editions print-package print-preflight manuscript-check
 
 help:
-	@echo "Engine targets: setup doctor list validate test build build-book validate-assets"
+	@echo "Engine targets: setup doctor list validate test build build-book validate-assets audit-assets"
 	@echo "                assets-inventory assets-archive assets-materialize assets-verify"
 	@echo "                composite release-editions print-package print-preflight manuscript-check clean"
 	@echo "This collection's targets:"
@@ -47,6 +47,9 @@ check-source-assets:
 
 validate-assets:
 	$(PYTHON) $(SCRIPTS)/validate_assets.py --strict
+
+audit-assets:
+	$(PYTHON) $(SCRIPTS)/validate_assets.py --audit
 
 validate: check-source-assets
 	$(PYTHON) $(SCRIPTS)/validate_books.py

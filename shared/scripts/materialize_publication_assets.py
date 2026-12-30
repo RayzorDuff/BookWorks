@@ -23,7 +23,14 @@ try:
     from engine_context import collection_root, enter_collection
 except ModuleNotFoundError:
     from shared.scripts.engine_context import collection_root, enter_collection
-from asset_workspaces import AssetURIError, WorkspaceConfigError, load_asset_roots, resolve_asset_uri
+from asset_workspaces import (
+    AssetResolutionError,
+    AssetURIError,
+    WorkspaceConfigError,
+    load_asset_roots,
+    resolve_asset_uri,
+    resolve_verified_asset,
+)
 
 MANIFEST_NAME = "external-assets.yml"
 
@@ -106,6 +113,26 @@ def materialize(book_dir: Path, *, config_path: Path | None = None) -> list[Path
             raise FileNotFoundError(
                 f"External workspace {workspace!r} is not configured; cannot materialize {uri}"
             )
+        expected_sha = str(item.get("sha256") or "").lower()
+        if source is not None and not source.is_file():
+            # Fall back to verified canonical Unicode / content-addressed extension variants
+            # within the same configured workspace without rewriting manifests or archives.
+            try:
+                verified = resolve_verified_asset(
+                    uri,
+                    roots,
+                    expected_sha256=expected_sha if len(expected_sha) == 64 else None,
+                    require_configured=False,
+                )
+            except AssetResolutionError as exc:
+                if exc.reason in {"ambiguous_match", "unsafe_path"}:
+                    raise ValueError(f"{manifest_path}: {exc}") from exc
+                if exc.reason == "hash_mismatch" and not optional:
+                    raise ValueError(f"Checksum mismatch for {uri}: {exc}") from exc
+            else:
+                if verified is not None:
+                    source = verified.resolved_path
+
         if not source.is_file() and optional:
             print(f"Optional publication asset unavailable (source not found): {uri}")
             destination.unlink(missing_ok=True)
@@ -113,7 +140,6 @@ def materialize(book_dir: Path, *, config_path: Path | None = None) -> list[Path
         if not source.is_file():
             raise FileNotFoundError(f"External publication asset is unavailable: {uri} -> {source}")
 
-        expected_sha = str(item.get("sha256") or "").lower()
         if len(expected_sha) != 64:
             raise ValueError(f"{manifest_path}: asset #{index} must declare a 64-character sha256")
         actual_sha = sha256_file(source)

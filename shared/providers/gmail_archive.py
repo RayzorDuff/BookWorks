@@ -20,19 +20,25 @@ from .base import ProviderError
 
 try:
     from shared.scripts.asset_workspaces import (
+        AssetResolutionError,
         AssetURIError,
         WorkspaceConfigError,
         asset_uri,
+        content_addressed_filename,
         load_asset_roots,
         resolve_asset_uri,
+        resolve_verified_asset,
     )
 except ImportError:  # acquisition_queue.py imports providers with shared/ on sys.path
     from scripts.asset_workspaces import (  # type: ignore
+        AssetResolutionError,
         AssetURIError,
         WorkspaceConfigError,
         asset_uri,
+        content_addressed_filename,
         load_asset_roots,
         resolve_asset_uri,
+        resolve_verified_asset,
     )
 
 
@@ -293,18 +299,27 @@ class GmailMessageArchive:
         return asset_uri(self.workspace, f"{self.relative_path}/{child}")
 
     @staticmethod
-    def _canonical_blob_rel(digest: str) -> str:
+    def _canonical_blob_rel(
+        digest: str,
+        *,
+        content_type: str | None = None,
+        original_filename: str | None = None,
+    ) -> str:
         """Return the stable canonical derivative path for one attachment digest.
 
-        Canonical blobs use an explicit opaque extension. macOS Google Drive File
-        Provider can infer a payload type for newly created extensionless files and
-        persist them under a rewritten filename such as ``<sha256>.pdf``. That
-        breaks URI-addressed derivative integrity even when the bytes were written
-        and verified successfully. Existing legacy extensionless blob URIs remain
-        readable/reusable; only newly materialized canonical derivatives use
-        ``.blob``.
+        SHA-256 remains the authoritative identity. Newly materialized blobs use
+        a deterministic MIME-based extension (falling back to ``.blob`` when
+        unknown) so cloud-backed filesystems such as macOS Google Drive File
+        Provider do not rewrite extensionless filenames out from under the URI.
+        Existing extensionless, ``.blob``, and extension-bearing variants remain
+        readable and reusable without renaming.
         """
-        return f"attachments/blobs/{digest}.blob"
+        filename = content_addressed_filename(
+            digest,
+            media_type=content_type,
+            original_filename=original_filename,
+        )
+        return f"attachments/blobs/{filename}"
 
     def _verified_raw_bytes_for_record(self, record: dict[str, Any], *, message_id: str) -> bytes:
         """Resolve and verify one immutable raw message before derivative recovery."""
@@ -356,7 +371,11 @@ class GmailMessageArchive:
                 if self._sha256(payload) != digest:
                     continue
 
-                blob_rel = self._canonical_blob_rel(digest)
+                blob_rel = self._canonical_blob_rel(
+                    digest,
+                    content_type=part.get_content_type(),
+                    original_filename=part.get_filename(),
+                )
                 blob_path = self.base_path / blob_rel
                 blob_path.parent.mkdir(parents=True, exist_ok=True)
                 temp = blob_path.with_name(f".{blob_path.name}.materialize.tmp")
@@ -791,17 +810,32 @@ class GmailMessageArchive:
                         invalid_references.append(reference)
                         continue
                     try:
-                        blob_path = resolve_asset_uri(blob_uri, self.roots)
+                        verified = resolve_verified_asset(
+                            blob_uri,
+                            self.roots,
+                            expected_sha256=digest,
+                            require_configured=True,
+                        )
+                    except AssetResolutionError as exc:
+                        reason_map = {
+                            "missing": "blob_missing",
+                            "workspace_unconfigured": "blob_missing",
+                            "not_a_file": "blob_missing",
+                            "hash_mismatch": "blob_hash_mismatch",
+                            "size_mismatch": "blob_hash_mismatch",
+                            "invalid_hash": "blob_hash_mismatch",
+                            "ambiguous_match": "blob_ambiguous",
+                            "unsafe_path": "invalid_blob_uri",
+                        }
+                        reference["reason"] = reason_map.get(exc.reason, "invalid_blob_uri")
+                        invalid_references.append(reference)
+                        continue
                     except (AssetURIError, WorkspaceConfigError):
                         reference["reason"] = "invalid_blob_uri"
                         invalid_references.append(reference)
                         continue
-                    if blob_path is None or not blob_path.is_file():
+                    if verified is None:
                         reference["reason"] = "blob_missing"
-                        invalid_references.append(reference)
-                        continue
-                    if self._sha256(blob_path.read_bytes()) != digest:
-                        reference["reason"] = "blob_hash_mismatch"
                         invalid_references.append(reference)
                         continue
                     reusable_by_digest.setdefault(digest, blob_uri)
@@ -853,19 +887,47 @@ class GmailMessageArchive:
                 digest = self._sha256(payload)
                 blob_uri = reusable_by_digest.get(digest)
                 if blob_uri is None:
-                    blob_rel = self._canonical_blob_rel(digest)
-                    blob_path = self.base_path / blob_rel
-                    if blob_path.exists():
-                        if not blob_path.is_file():
+                    blob_rel = self._canonical_blob_rel(
+                        digest,
+                        content_type=part.get_content_type(),
+                        original_filename=part.get_filename(),
+                    )
+                    candidate_uri = self._relative_uri(blob_rel)
+                    existing_verified = None
+                    try:
+                        existing_verified = resolve_verified_asset(
+                            candidate_uri,
+                            self.roots,
+                            expected_sha256=digest,
+                            require_configured=True,
+                        )
+                    except AssetResolutionError as exc:
+                        if exc.reason in {"ambiguous_match", "unsafe_path"}:
+                            raise ProviderError(
+                                f"Gmail attachment derivative conflict for SHA-256 {digest}: {exc}"
+                            ) from exc
+                        if exc.reason == "not_a_file":
                             raise ProviderError(
                                 f"Gmail attachment derivative path is not a file for SHA-256 {digest}"
-                            )
-                        if self._sha256(blob_path.read_bytes()) != digest:
-                            self._replace_derivative(blob_path, payload)
-                            repaired_canonical_blobs += 1
+                            ) from exc
+                    if existing_verified is not None:
+                        existing_rel = existing_verified.resolved_path.relative_to(
+                            self.base_path.resolve(strict=False)
+                        ).as_posix()
+                        blob_uri = self._relative_uri(existing_rel)
                     else:
-                        self._atomic_write(blob_path, payload)
-                    blob_uri = self._relative_uri(blob_rel)
+                        blob_path = self.base_path / blob_rel
+                        if blob_path.exists():
+                            if not blob_path.is_file():
+                                raise ProviderError(
+                                    f"Gmail attachment derivative path is not a file for SHA-256 {digest}"
+                                )
+                            if self._sha256(blob_path.read_bytes()) != digest:
+                                self._replace_derivative(blob_path, payload)
+                                repaired_canonical_blobs += 1
+                        else:
+                            self._atomic_write(blob_path, payload)
+                        blob_uri = candidate_uri
 
                 occurrence = {
                     "gmail_message_id": message_id,
@@ -934,11 +996,15 @@ class GmailMessageArchive:
             blob_ok = False
             if isinstance(blob_uri, str):
                 try:
-                    blob_path = resolve_asset_uri(blob_uri, self.roots)
+                    verified = resolve_verified_asset(
+                        blob_uri,
+                        self.roots,
+                        expected_sha256=digest,
+                        require_configured=True,
+                    )
+                    blob_ok = verified is not None
                 except (AssetURIError, WorkspaceConfigError):
-                    blob_path = None
-                if blob_path is not None and blob_path.is_file():
-                    blob_ok = self._sha256(blob_path.read_bytes()) == digest
+                    blob_ok = False
             if blob_ok:
                 continue
 
@@ -1116,13 +1182,28 @@ class GmailMessageArchive:
             if not isinstance(checksum, str) or len(checksum) != 64 or not isinstance(blob_uri, str):
                 return "incomplete_attachment_identity"
             try:
-                blob_path = resolve_asset_uri(blob_uri, self.roots)
+                verified = resolve_verified_asset(
+                    blob_uri,
+                    self.roots,
+                    expected_sha256=checksum,
+                    require_configured=True,
+                )
+            except AssetResolutionError as exc:
+                reason_map = {
+                    "missing": "blob_missing",
+                    "workspace_unconfigured": "blob_missing",
+                    "not_a_file": "blob_missing",
+                    "hash_mismatch": "blob_hash_mismatch",
+                    "size_mismatch": "blob_hash_mismatch",
+                    "invalid_hash": "blob_hash_mismatch",
+                    "ambiguous_match": "blob_ambiguous",
+                    "unsafe_path": "invalid_blob_uri",
+                }
+                return reason_map.get(exc.reason, "invalid_blob_uri")
             except (AssetURIError, WorkspaceConfigError):
                 return "invalid_blob_uri"
-            if blob_path is None or not blob_path.is_file():
+            if verified is None:
                 return "blob_missing"
-            if self._sha256(blob_path.read_bytes()) != checksum:
-                return "blob_hash_mismatch"
             return None
 
         manifest, attachments = load_manifest()
@@ -1158,19 +1239,31 @@ class GmailMessageArchive:
             if not isinstance(checksum, str) or len(checksum) != 64 or not isinstance(blob_uri, str):
                 raise ProviderError("Gmail attachment manifest contains incomplete attachment identity")
             try:
-                blob_path = resolve_asset_uri(blob_uri, self.roots)
+                verified = resolve_verified_asset(
+                    blob_uri,
+                    self.roots,
+                    expected_sha256=checksum,
+                    require_configured=True,
+                )
+            except AssetResolutionError as exc:
+                suffix = " after derivative recovery" if derivative_recovery is not None else ""
+                if exc.reason in {"missing", "workspace_unconfigured", "not_a_file"}:
+                    raise ProviderError(
+                        f"Gmail attachment blob is missing for SHA-256 {checksum}{suffix}; blob URI {blob_uri}"
+                    ) from exc
+                if exc.reason in {"hash_mismatch", "size_mismatch", "invalid_hash"}:
+                    raise ProviderError(
+                        f"Gmail attachment integrity conflict for SHA-256 {checksum}{suffix}; blob URI {blob_uri}"
+                    ) from exc
+                raise ProviderError(
+                    f"Gmail attachment resolution error for SHA-256 {checksum}{suffix}: {exc}"
+                ) from exc
             except (AssetURIError, WorkspaceConfigError) as exc:
                 raise ProviderError(f"Gmail attachment manifest has invalid blob URI: {exc}") from exc
-            if blob_path is None or not blob_path.is_file():
+            if verified is None:
                 suffix = " after derivative recovery" if derivative_recovery is not None else ""
                 raise ProviderError(
                     f"Gmail attachment blob is missing for SHA-256 {checksum}{suffix}; blob URI {blob_uri}"
-                )
-            actual = self._sha256(blob_path.read_bytes())
-            if actual != checksum:
-                suffix = " after derivative recovery" if derivative_recovery is not None else ""
-                raise ProviderError(
-                    f"Gmail attachment integrity conflict for SHA-256 {checksum}{suffix}; blob URI {blob_uri}"
                 )
 
             matches = source_index.get(checksum.lower(), [])

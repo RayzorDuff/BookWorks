@@ -9,10 +9,12 @@ from typing import Any
 import yaml
 
 from asset_workspaces import (
+    AssetResolutionError,
     AssetURIError,
     WorkspaceConfigError,
     load_asset_roots,
     resolve_asset_uri,
+    resolve_verified_asset,
 )
 try:
     from engine_context import engine_path, enter_collection
@@ -53,8 +55,28 @@ def unavailable_external_assets(book_dir: Path, roots: dict[str, Path]) -> list[
         if not isinstance(item, dict):
             raise ValueError(f"{manifest_path}: asset #{index} must be a mapping")
         uri = str(item.get("source_uri") or "")
+        expected_sha = item.get("sha256")
         try:
             source = resolve_asset_uri(uri, roots)
+            if source is not None and not source.is_file():
+                try:
+                    verified = resolve_verified_asset(
+                        uri,
+                        roots,
+                        expected_sha256=(
+                            str(expected_sha).lower()
+                            if isinstance(expected_sha, str) and len(expected_sha) == 64
+                            else None
+                        ),
+                        require_configured=False,
+                    )
+                    if verified is not None:
+                        source = verified.resolved_path
+                except AssetResolutionError as exc:
+                    if exc.reason in {"ambiguous_match", "unsafe_path"}:
+                        raise ValueError(
+                            f"{manifest_path}: asset #{index}: {exc}"
+                        ) from exc
         except (AssetURIError, WorkspaceConfigError) as exc:
             raise ValueError(
                 f"{manifest_path}: invalid source_uri for asset #{index}: {exc}"
