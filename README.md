@@ -5,7 +5,7 @@ publications (DOCX, PDF, HTML) from Markdown and YAML, with source provenance,
 external evidence storage, property and map tooling, and delivery packaging.
 
 Current framework version: **1.0.0**.
-Status: **candidate, not yet released.**
+Formal releases are identified by reviewed Git tags.
 
 ## Engine and collections
 
@@ -27,7 +27,7 @@ include $(ENGINE)/collection.mk
 
 Building needs Python 3.11+, `pandoc`, and LibreOffice (or LuaLaTeX) for PDF.
 
-See [the collection contract](docs/COLLECTIONS.md), the
+See [the documentation index](docs/README.md), [the collection contract](docs/COLLECTIONS.md), the
 [examples](examples/README.md) and [contributing](CONTRIBUTING.md).
 
 ## License
