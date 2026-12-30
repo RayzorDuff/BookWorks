@@ -25,10 +25,11 @@ ENGINE ?= ../BookWorks
 include $(ENGINE)/collection.mk
 ```
 
-Building needs Python 3.11+, `pandoc`, and LibreOffice (or LuaLaTeX) for PDF.
+Building needs Python 3.11+, `pandoc`, and LibreOffice (or XeLaTeX/LuaLaTeX for print PDFs).
 
-See [the documentation index](docs/README.md), [the collection contract](docs/COLLECTIONS.md), the
-[examples](examples/README.md) and [contributing](CONTRIBUTING.md).
+See [the documentation index](docs/README.md), [getting started](docs/GETTING_STARTED.md),
+[the collection contract](docs/COLLECTIONS.md), [releasing](docs/RELEASING.md),
+[examples](examples/README.md), and [contributing](CONTRIBUTING.md).
 
 ## License
 

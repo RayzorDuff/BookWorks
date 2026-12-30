@@ -10,7 +10,7 @@ previewed explicitly:
 ```bash
 make build-book-style \
   BOOK=publications/river-bend-atlas \
-  STYLE=field-atlas
+  STYLE_OVERRIDE=field-atlas
 ```
 
 A styled preview writes separate output names such as:

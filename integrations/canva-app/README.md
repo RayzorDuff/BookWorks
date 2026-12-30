@@ -33,10 +33,10 @@ calling `sync()` or modifying the design.
 The validation boundary is:
 
 ```bash
-.venv/bin/python shared/scripts/canva_visual_style_import.py \\
-  --input /path/to/approved-site-atlas-style-elements.json \\
+.venv/bin/python shared/scripts/canva_visual_style_import.py \
+  --input /path/to/approved-site-atlas-style-elements.json \
   --out "$BOOKWORKS_SOURCES/canva/styles/<style>/style-spec.yml"
-make build-book BOOK=publications/field-notes STYLE_OVERRIDE=<style>
+make build-book-style BOOK=publications/field-notes STYLE_OVERRIDE=<style>
 ```
 
 The input is a normalized, reviewed mapping with fields:

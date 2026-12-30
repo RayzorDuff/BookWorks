@@ -74,6 +74,10 @@ features:
     example: shared/scripts/reconstruct_provider_data.py
     tests:
     - shared/tests/test_provider_reconstruction.py
+  engine-documentation:
+    example: docs/README.md
+    tests:
+    - shared/tests/test_documentation.py
 providers:
   arcgis-rest:
     operations:
