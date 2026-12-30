@@ -276,6 +276,69 @@ class AttachmentPortabilityResolutionTests(unittest.TestCase):
             )
         self.assertEqual(ctx_unicode.exception.reason, "unsafe_path")
 
+    def test_fallback_resolution_preserves_exact_bytes_and_enforces_declared_size_and_hash(self) -> None:
+        blobs = self.ws_a / "attachments" / "blobs"
+        blobs.mkdir(parents=True)
+        pdf_variant = blobs / f"{SYNTHETIC_PDF_SHA}.pdf"
+        pdf_variant.write_bytes(SYNTHETIC_PDF)
+
+        # Extension-variant fallback returns exact bytes without modifying disk.
+        uri_bare = asset_uri("workspace-a", f"attachments/blobs/{SYNTHETIC_PDF_SHA}")
+        resolved = resolve_verified_asset(
+            uri_bare,
+            self.roots,
+            expected_sha256=SYNTHETIC_PDF_SHA,
+            expected_size_bytes=len(SYNTHETIC_PDF),
+            require_configured=True,
+        )
+        assert resolved is not None
+        self.assertEqual(resolved.resolved_path.read_bytes(), SYNTHETIC_PDF)
+        self.assertEqual(resolved.size_bytes, len(SYNTHETIC_PDF))
+
+        # Extension-variant fallback MUST NOT bypass declared size_bytes check.
+        with self.assertRaises(AssetResolutionError) as ctx_size:
+            resolve_verified_asset(
+                uri_bare,
+                self.roots,
+                expected_sha256=SYNTHETIC_PDF_SHA,
+                expected_size_bytes=len(SYNTHETIC_PDF) + 1,
+                require_configured=True,
+            )
+        self.assertEqual(ctx_size.exception.reason, "size_mismatch")
+
+        # Extension-variant fallback MUST NOT bypass declared sha256 check.
+        with self.assertRaises(AssetResolutionError) as ctx_hash:
+            resolve_verified_asset(
+                uri_bare,
+                self.roots,
+                expected_sha256=SYNTHETIC_CSV_SHA,
+                require_configured=True,
+            )
+        self.assertEqual(ctx_hash.exception.reason, "hash_mismatch")
+
+        # Unicode-equivalent fallback MUST NOT bypass declared size_bytes or sha256 checks.
+        nfd_file = self.ws_a / unicodedata.normalize("NFD", "Caf\u00e9-Check.pdf")
+        nfd_file.write_bytes(SYNTHETIC_PDF)
+        uri_nfc = asset_uri("workspace-a", unicodedata.normalize("NFC", "Caf\u00e9-Check.pdf"))
+        resolved_u = resolve_verified_asset(
+            uri_nfc,
+            self.roots,
+            expected_sha256=SYNTHETIC_PDF_SHA,
+            expected_size_bytes=len(SYNTHETIC_PDF),
+            require_configured=True,
+        )
+        assert resolved_u is not None
+        self.assertEqual(resolved_u.resolved_path.read_bytes(), SYNTHETIC_PDF)
+        with self.assertRaises(AssetResolutionError) as ctx_u_size:
+            resolve_verified_asset(
+                uri_nfc,
+                self.roots,
+                expected_sha256=SYNTHETIC_PDF_SHA,
+                expected_size_bytes=len(SYNTHETIC_PDF) + 5,
+                require_configured=True,
+            )
+        self.assertEqual(ctx_u_size.exception.reason, "size_mismatch")
+
 
 class AttachmentAuditAndGmailCompatibilityTests(unittest.TestCase):
     def setUp(self) -> None:
