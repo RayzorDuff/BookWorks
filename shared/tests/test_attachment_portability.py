@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unicodedata
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -125,11 +127,16 @@ class AttachmentPortabilityResolutionTests(unittest.TestCase):
         nfd_file = unicodedata.normalize("NFD", "Caf\u00e9-Notice.pdf")
         self.assertNotEqual(nfc_file, nfd_file)
 
-        # Disk holds NFD directory & filename; manifest requests NFC.
-        target_dir = self.ws_a / "docs" / nfd_dir
+        # Case 1: Write NFD directory & filename; request NFC.
+        # On Linux ext4, macOS APFS, and macOS HFS+, NFD remains stored as NFD, so requesting
+        # NFC differs from the stored directory entry and must classify as unicode_equivalent.
+        docs_root = self.ws_a / "docs"
+        target_dir = docs_root / nfd_dir
         target_dir.mkdir(parents=True)
         disk_file = target_dir / nfd_file
         disk_file.write_bytes(SYNTHETIC_PDF)
+        [stored_dir] = list(docs_root.iterdir())
+        [stored_file] = list(stored_dir.iterdir())
 
         uri_nfc = asset_uri("workspace-a", f"docs/{nfc_dir}/{nfc_file}")
         resolved = resolve_verified_asset(
@@ -140,22 +147,137 @@ class AttachmentPortabilityResolutionTests(unittest.TestCase):
             require_configured=True,
         )
         assert resolved is not None
-        self.assertEqual(resolved.match_kind, "unicode_equivalent")
-        self.assertEqual(resolved.resolved_path, disk_file)
+        expected_kind_1 = (
+            "exact"
+            if (stored_dir.name == nfc_dir and stored_file.name == nfc_file)
+            else "unicode_equivalent"
+        )
+        self.assertEqual(resolved.match_kind, expected_kind_1)
+        self.assertEqual(resolved.resolved_path, stored_file)
         self.assertEqual(resolved.sha256, SYNTHETIC_PDF_SHA)
+        self.assertEqual(resolved.sibling_variants, ())
 
-        # Disk holds NFC filename; manifest requests NFD.
+        # Case 2: Write NFC filename; request NFD.
+        # On normalization-preserving filesystems (Linux ext4, macOS APFS), stored name is NFC
+        # while requested name is NFD -> unicode_equivalent. On filesystems that normalize stored
+        # entries to NFD (macOS HFS+), stored name literally equals requested NFD -> exact.
         nfc_only_dir = self.ws_a / "other"
         nfc_only_dir.mkdir()
-        disk_nfc = nfc_only_dir / nfc_file
-        disk_nfc.write_bytes(SYNTHETIC_PDF)
+        (nfc_only_dir / nfc_file).write_bytes(SYNTHETIC_PDF)
+        [stored_other] = list(nfc_only_dir.iterdir())
         uri_nfd = asset_uri("workspace-a", f"other/{nfd_file}")
         resolved_reverse = resolve_verified_asset(
             uri_nfd, self.roots, expected_sha256=SYNTHETIC_PDF_SHA, require_configured=True
         )
         assert resolved_reverse is not None
-        self.assertEqual(resolved_reverse.match_kind, "unicode_equivalent")
-        self.assertEqual(resolved_reverse.resolved_path, disk_nfc)
+        expected_kind_2 = "exact" if stored_other.name == nfd_file else "unicode_equivalent"
+        self.assertEqual(resolved_reverse.match_kind, expected_kind_2)
+        self.assertEqual(resolved_reverse.resolved_path, stored_other)
+        self.assertEqual(resolved_reverse.sibling_variants, ())
+
+        # Case 3: Parent directory differs in Unicode normalization while leaf filename is ASCII.
+        ascii_leaf = target_dir / "summary.pdf"
+        ascii_leaf.write_bytes(SYNTHETIC_PDF)
+        resolved_parent_only = resolve_verified_asset(
+            asset_uri("workspace-a", f"docs/{nfc_dir}/summary.pdf"),
+            self.roots,
+            expected_sha256=SYNTHETIC_PDF_SHA,
+            require_configured=True,
+        )
+        assert resolved_parent_only is not None
+        expected_parent_kind = "exact" if stored_dir.name == nfc_dir else "unicode_equivalent"
+        self.assertEqual(resolved_parent_only.match_kind, expected_parent_kind)
+        self.assertEqual(resolved_parent_only.resolved_path.name, "summary.pdf")
+        self.assertEqual(resolved_parent_only.sibling_variants, ())
+
+    def test_normalization_insensitive_lookup_still_classifies_by_stored_entry_without_false_siblings(self) -> None:
+        # Simulates macOS APFS where native os.path.lexists() returns True for NFC aliases of
+        # NFD stored entries while directory enumeration returns the actual stored NFD spelling.
+        nfd_dir = unicodedata.normalize("NFD", "R\u00e9sum\u00e9s")
+        nfc_dir = unicodedata.normalize("NFC", "R\u00e9sum\u00e9s")
+        nfd_file = unicodedata.normalize("NFD", "Caf\u00e9-APFS.pdf")
+        nfc_file = unicodedata.normalize("NFC", "Caf\u00e9-APFS.pdf")
+
+        target_dir = self.ws_a / nfd_dir
+        target_dir.mkdir()
+        disk_file = target_dir / nfd_file
+        disk_file.write_bytes(SYNTHETIC_PDF)
+        [stored_dir] = [p for p in self.ws_a.iterdir() if unicodedata.normalize("NFC", p.name) == nfc_dir]
+        [stored_file] = list(stored_dir.iterdir())
+
+        real_lexists = os.path.lexists
+
+        def apfs_like_lexists(path: os.PathLike[str] | str) -> bool:
+            p = Path(path)
+            if real_lexists(p):
+                return True
+            if unicodedata.normalize("NFC", str(p)) == unicodedata.normalize("NFC", str(stored_file)):
+                return True
+            if unicodedata.normalize("NFC", str(p)) == unicodedata.normalize("NFC", str(stored_dir)):
+                return True
+            return False
+
+        with patch("asset_workspaces.os.path.lexists", side_effect=apfs_like_lexists):
+            resolved = resolve_verified_asset(
+                asset_uri("workspace-a", f"{nfc_dir}/{nfc_file}"),
+                self.roots,
+                expected_sha256=SYNTHETIC_PDF_SHA,
+                expected_size_bytes=len(SYNTHETIC_PDF),
+                require_configured=True,
+            )
+        assert resolved is not None
+        self.assertEqual(resolved.match_kind, "unicode_equivalent")
+        self.assertEqual(resolved.resolved_path, stored_file)
+        self.assertEqual(resolved.sibling_variants, ())
+
+    def test_exact_spelling_priority_and_deterministic_unicode_ambiguity_on_all_filesystems(self) -> None:
+        # Always verify exact-spelling priority and canonical-Unicode ambiguity rejection even on
+        # filesystems (like macOS APFS/HFS+) that prevent creating two canonical equivalents on disk.
+        nfc_name = unicodedata.normalize("NFC", "Caf\u00e9-Dual.pdf")
+        nfd_name = unicodedata.normalize("NFD", "Caf\u00e9-Dual.pdf")
+        dual_dir = self.ws_a / "dual"
+        dual_dir.mkdir()
+        (dual_dir / nfc_name).write_bytes(SYNTHETIC_PDF)
+
+        # 1. Exact spelling takes priority when both NFC and NFD entries exist.
+        real_iterdir = Path.iterdir
+
+        def fake_dual_iterdir(path_self: Path):
+            if path_self == dual_dir:
+                return iter([dual_dir / nfc_name, dual_dir / nfd_name])
+            return real_iterdir(path_self)
+
+        with patch.object(Path, "iterdir", fake_dual_iterdir):
+            exact_res = resolve_verified_asset(
+                asset_uri("workspace-a", f"dual/{nfc_name}"),
+                self.roots,
+                expected_sha256=SYNTHETIC_PDF_SHA,
+                require_configured=True,
+            )
+        assert exact_res is not None
+        self.assertEqual(exact_res.match_kind, "exact")
+        self.assertEqual(exact_res.resolved_path.name, nfc_name)
+
+        # 2. Requesting a non-exact canonical equivalent when two canonical equivalents exist -> ambiguous_match.
+        form_a = "\u1eb9\u0301.pdf"
+        form_b = "e\u0323\u0301.pdf"
+        form_c = "\u00e9\u0323.pdf"
+
+        def fake_ambiguous_iterdir(path_self: Path):
+            if path_self == dual_dir:
+                return iter([dual_dir / form_a, dual_dir / form_b])
+            return real_iterdir(path_self)
+
+        with patch.object(Path, "iterdir", fake_ambiguous_iterdir):
+            with self.assertRaises(AssetResolutionError) as ctx:
+                resolve_verified_asset(
+                    asset_uri("workspace-a", f"dual/{form_c}"),
+                    self.roots,
+                    expected_sha256=SYNTHETIC_PDF_SHA,
+                    require_configured=True,
+                )
+        self.assertEqual(ctx.exception.reason, "ambiguous_match")
+        self.assertEqual(len(ctx.exception.candidates), 2)
 
     def test_incorrect_content_hashes_are_rejected(self) -> None:
         blobs = self.ws_a / "attachments" / "blobs"
@@ -201,6 +323,9 @@ class AttachmentPortabilityResolutionTests(unittest.TestCase):
         self.assertEqual(len(ctx.exception.candidates), 2)
 
         # Two canonically equivalent combining-mark spellings on disk, third spelling requested.
+        # On normalization-sensitive filesystems (e.g. Linux ext4) both files coexist on disk;
+        # deterministic mocked coverage in test_exact_spelling_priority_and_deterministic_unicode_ambiguity_on_all_filesystems
+        # covers normalization-insensitive filesystems as well.
         unicode_dir = self.ws_a / "unicode"
         unicode_dir.mkdir()
         form_a = "\u1eb9\u0301.pdf"  # LATIN SMALL LETTER E WITH DOT BELOW + COMBINING ACUTE
@@ -212,18 +337,16 @@ class AttachmentPortabilityResolutionTests(unittest.TestCase):
             (unicode_dir / form_a).write_bytes(SYNTHETIC_PDF)
             (unicode_dir / form_b).write_bytes(SYNTHETIC_PDF)
         except OSError:
-            self.skipTest("filesystem folds canonically equivalent filenames")
-        if len(list(unicode_dir.iterdir())) < 2:
-            self.skipTest("filesystem folds canonically equivalent filenames")
-
-        with self.assertRaises(AssetResolutionError) as ctx2:
-            resolve_verified_asset(
-                asset_uri("workspace-a", f"unicode/{form_c}"),
-                self.roots,
-                expected_sha256=SYNTHETIC_PDF_SHA,
-            )
-        self.assertEqual(ctx2.exception.reason, "ambiguous_match")
-        self.assertEqual(len(ctx2.exception.candidates), 2)
+            pass
+        if len(list(unicode_dir.iterdir())) >= 2:
+            with self.assertRaises(AssetResolutionError) as ctx2:
+                resolve_verified_asset(
+                    asset_uri("workspace-a", f"unicode/{form_c}"),
+                    self.roots,
+                    expected_sha256=SYNTHETIC_PDF_SHA,
+                )
+            self.assertEqual(ctx2.exception.reason, "ambiguous_match")
+            self.assertEqual(len(ctx2.exception.candidates), 2)
 
     def test_no_cross_workspace_fallback(self) -> None:
         other_blobs = self.ws_b / "attachments" / "blobs"
@@ -421,6 +544,8 @@ class AttachmentAuditAndGmailCompatibilityTests(unittest.TestCase):
         nfd_name = unicodedata.normalize("NFD", "Caf\u00e9-Schedule.csv")
         nfc_name = unicodedata.normalize("NFC", "Caf\u00e9-Schedule.csv")
         (self.ws / nfd_name).write_bytes(SYNTHETIC_CSV)
+        [stored_csv] = [p for p in self.ws.iterdir() if p.is_file()]
+        requested_csv_name = nfc_name if stored_csv.name != nfc_name else nfd_name
 
         catalog = self.collection / "catalogs" / "source-documents"
         (catalog / "doc-extension-variant.yml").write_text(
@@ -443,7 +568,7 @@ class AttachmentAuditAndGmailCompatibilityTests(unittest.TestCase):
                     "id": "doc-unicode",
                     "record_type": "source_document",
                     "asset": {
-                        "uri": asset_uri("archive-ws", nfc_name),
+                        "uri": asset_uri("archive-ws", requested_csv_name),
                         "sha256": SYNTHETIC_CSV_SHA,
                         "size_bytes": len(SYNTHETIC_CSV),
                     },
@@ -491,7 +616,12 @@ class AttachmentAuditAndGmailCompatibilityTests(unittest.TestCase):
         self.assertEqual(report["summary"]["verified"], 3)
         self.assertEqual(report["summary"]["extension_variant"], 2)
         self.assertEqual(report["summary"]["unicode_equivalent"], 1)
+        self.assertEqual(report["summary"]["exact"], 0)
         self.assertEqual(report["summary"]["errors"], 0)
+        # No entry should report a false self-alias sibling warning.
+        for entry in report["entries"]:
+            for warning in entry.get("warnings") or []:
+                self.assertNotIn("coexisting sibling variant", warning)
         # Confirm strictly read-only: manifest and workspace unchanged.
         self.assertEqual(manifest_path.read_text(encoding="utf-8"), manifest_before)
         self.assertEqual([p.name for p in blobs.iterdir()], [f"{SYNTHETIC_PDF_SHA}.pdf"])
@@ -503,7 +633,7 @@ class AttachmentAuditAndGmailCompatibilityTests(unittest.TestCase):
                     "id": "doc-bad-hash",
                     "record_type": "source_document",
                     "asset": {
-                        "uri": asset_uri("archive-ws", nfc_name),
+                        "uri": asset_uri("archive-ws", requested_csv_name),
                         "sha256": "0" * 64,
                     },
                 }
