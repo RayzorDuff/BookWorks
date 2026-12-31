@@ -286,24 +286,42 @@ def _ensure_within_workspace(candidate: Path, resolved_root: Path, uri: str) -> 
 
 
 def _find_sibling_variants(
-    resolved_path: Path,
+    entry_path: Path,
     *,
     expected_sha256: str | None = None,
 ) -> tuple[Path, ...]:
-    """Return non-identical sibling variants (Unicode or content-addressed extension) in the same directory."""
-    parent = resolved_path.parent
+    """Return non-identical sibling variants (Unicode or content-addressed extension) in the same directory.
+
+    ``entry_path`` should carry the actual stored directory-entry name from ``iterdir()``
+    so normalization-insensitive filesystems (such as macOS APFS) never report the
+    matched file itself as a false self-alias sibling.
+    """
+    parent = entry_path.parent
     if not parent.is_dir():
         return ()
-    target_name = resolved_path.name
+    target_name = entry_path.name
     target_nfc = unicodedata.normalize("NFC", target_name)
     parsed_target = parse_content_addressed_name(target_name)
     target_digest = expected_sha256 or (parsed_target[0] if parsed_target else None)
+
+    try:
+        target_lstat = entry_path.lstat()
+    except OSError:
+        target_lstat = None
 
     siblings: list[Path] = []
     for entry in sorted(parent.iterdir(), key=lambda p: p.name):
         if entry.name == target_name or entry.name.startswith("."):
             continue
         if unicodedata.normalize("NFC", entry.name) == target_nfc:
+            # Guard against normalization-insensitive self-aliases if a caller passed
+            # a non-enumerated Path whose spelling differed from the stored entry.
+            if target_lstat is not None:
+                try:
+                    if os.path.samestat(entry.lstat(), target_lstat) and not entry.is_symlink():
+                        continue
+                except OSError:
+                    pass
             siblings.append(entry)
             continue
         if target_digest is not None:
@@ -341,8 +359,12 @@ def _verify_file_candidate(
             candidates=(resolved,),
         )
 
+    # Preserve the stored directory-entry spelling for regular files while using the
+    # resolved target when the matched entry is an in-workspace symlink.
+    reported_path = resolved if candidate.is_symlink() else candidate
+
     parsed_requested = parse_content_addressed_name(requested_path.name)
-    parsed_resolved = parse_content_addressed_name(resolved.name)
+    parsed_resolved = parse_content_addressed_name(reported_path.name)
     filename_digest = (
         parsed_requested[0]
         if parsed_requested is not None
@@ -358,7 +380,7 @@ def _verify_file_candidate(
             f"digest {filename_digest} for {uri}",
             reason="hash_mismatch",
             uri=uri,
-            candidates=(resolved,),
+            candidates=(reported_path,),
         )
 
     authoritative_sha256 = expected_sha256 or (
@@ -369,36 +391,99 @@ def _verify_file_candidate(
 
     if authoritative_sha256 is not None and actual_sha256 != authoritative_sha256:
         raise AssetResolutionError(
-            f"SHA-256 mismatch for {uri} ({resolved.name}): "
+            f"SHA-256 mismatch for {uri} ({reported_path.name}): "
             f"expected {authoritative_sha256}, got {actual_sha256}",
             reason="hash_mismatch",
             uri=uri,
-            candidates=(resolved,),
+            candidates=(reported_path,),
         )
     if expected_size_bytes is not None and actual_size != expected_size_bytes:
         raise AssetResolutionError(
-            f"size_bytes mismatch for {uri} ({resolved.name}): "
+            f"size_bytes mismatch for {uri} ({reported_path.name}): "
             f"expected {expected_size_bytes}, got {actual_size}",
             reason="size_mismatch",
             uri=uri,
-            candidates=(resolved,),
+            candidates=(reported_path,),
         )
 
     siblings = _find_sibling_variants(
-        resolved,
+        candidate,
         expected_sha256=authoritative_sha256 if (parsed_requested or parsed_resolved) else None,
     )
     return ResolvedAsset(
         uri=uri,
         workspace=workspace,
         requested_path=requested_path,
-        resolved_path=resolved,
+        resolved_path=reported_path,
         match_kind=match_kind,
         sha256=actual_sha256,
         size_bytes=actual_size,
         expected_sha256=authoritative_sha256,
         sibling_variants=siblings,
     )
+
+
+def _match_directory_entry(
+    parent_dir: Path,
+    segment: str,
+    *,
+    uri: str,
+    allow_extension_variant: bool = False,
+    target_digest: str | None = None,
+) -> tuple[Path, str] | None:
+    """Match ``segment`` against actual enumerated directory entries in ``parent_dir``.
+
+    Priority:
+      1. Exact stored directory-entry spelling (``entry.name == segment``) -> ``"exact"``.
+      2. Unique canonical Unicode equivalent (NFC equality on stored names) -> ``"unicode_equivalent"``.
+      3. (Leaf only) Unique content-addressed SHA-256 extension variant -> ``"extension_variant"``.
+
+    Comparing against enumerated ``iterdir()`` names ensures consistent classification on
+    both normalization-sensitive filesystems (e.g. Linux ext4) and normalization-insensitive
+    filesystems (e.g. macOS APFS), while still reporting ``"exact"`` if a filesystem
+    normalizes the stored entry itself to match the requested spelling (e.g. HFS+).
+    """
+    entries = sorted(parent_dir.iterdir(), key=lambda p: p.name)
+
+    exact_matches = [entry for entry in entries if entry.name == segment]
+    if len(exact_matches) == 1:
+        return exact_matches[0], "exact"
+
+    segment_nfc = unicodedata.normalize("NFC", segment)
+    unicode_matches = [
+        entry for entry in entries if unicodedata.normalize("NFC", entry.name) == segment_nfc
+    ]
+    if len(unicode_matches) > 1:
+        raise AssetResolutionError(
+            f"ambiguous canonical Unicode candidates for {uri}: "
+            f"{', '.join(p.name for p in unicode_matches)}",
+            reason="ambiguous_match",
+            uri=uri,
+            candidates=tuple(unicode_matches),
+        )
+    if len(unicode_matches) == 1:
+        return unicode_matches[0], "unicode_equivalent"
+
+    if allow_extension_variant and target_digest is not None:
+        variant_matches = [
+            entry
+            for entry in entries
+            if not entry.name.startswith(".")
+            and (parsed := parse_content_addressed_name(entry.name)) is not None
+            and parsed[0] == target_digest
+        ]
+        if len(variant_matches) > 1:
+            raise AssetResolutionError(
+                f"ambiguous content-addressed attachment variants for {uri}: "
+                f"{', '.join(p.name for p in variant_matches)}",
+                reason="ambiguous_match",
+                uri=uri,
+                candidates=tuple(variant_matches),
+            )
+        if len(variant_matches) == 1:
+            return variant_matches[0], "extension_variant"
+
+    return None
 
 
 def resolve_verified_asset(
@@ -412,11 +497,14 @@ def resolve_verified_asset(
     """Resolve and verify an external asset URI within its configured workspace only.
 
     Resolution order within the named workspace (never falling back to other
-    workspaces and never modifying files or manifests):
-      1. Exact path match.
-      2. Canonical Unicode equivalent (NFC/NFD) across directory and filename segments.
+    workspaces and never modifying files or manifests), evaluated against actual
+    enumerated directory-entry spellings at every path segment:
+      1. Exact stored spelling at every segment -> ``"exact"``.
+      2. Canonical Unicode equivalent (NFC/NFD) at any directory or leaf segment ->
+         ``"unicode_equivalent"``.
       3. Content-addressed SHA-256 extension variant (e.g. ``<sha256>`` <->
-         ``<sha256>.pdf`` <-> ``<sha256>.blob``) in the same parent directory.
+         ``<sha256>.pdf`` <-> ``<sha256>.blob``) in the resolved parent directory ->
+         ``"extension_variant"``.
 
     Rejects unsafe paths (traversal or symlink escape), ambiguous candidates,
     non-file targets, and content hash or size mismatches.
@@ -454,74 +542,35 @@ def resolve_verified_asset(
             _ensure_within_workspace(prefix, resolved_root, uri)
     _ensure_within_workspace(direct, resolved_root, uri)
 
-    # 1. Exact path match.
-    if os.path.lexists(direct):
-        return _verify_file_candidate(
-            uri=uri,
-            workspace=reference.workspace,
-            requested_path=direct,
-            candidate=direct,
-            resolved_root=resolved_root,
-            match_kind="exact",
-            expected_sha256=normalized_expected,
-            expected_size_bytes=expected_size_bytes,
-            enforce_filename_digest=True,
-        )
-
-    # 2. Walk parent directories allowing exact or unique canonical Unicode segments.
+    # Walk parent directories using actual enumerated directory-entry spellings so
+    # normalization-insensitive filesystems do not misclassify Unicode aliases as exact.
     current = resolved_root
     used_unicode_parent = False
     for segment in parts[:-1]:
-        exact_child = current / segment
-        if os.path.lexists(exact_child):
-            resolved_child = _ensure_within_workspace(exact_child, resolved_root, uri)
-            if not resolved_child.is_dir():
-                raise AssetResolutionError(
-                    f"external asset parent is not a directory: {uri}",
-                    reason="missing",
-                    uri=uri,
-                )
-            current = resolved_child
-            continue
-
         if not current.is_dir():
             raise AssetResolutionError(
                 f"external asset does not exist: {uri}",
                 reason="missing",
                 uri=uri,
             )
-        segment_nfc = unicodedata.normalize("NFC", segment)
-        matches = sorted(
-            (
-                entry
-                for entry in current.iterdir()
-                if unicodedata.normalize("NFC", entry.name) == segment_nfc
-            ),
-            key=lambda p: p.name,
-        )
-        if len(matches) > 1:
-            raise AssetResolutionError(
-                f"ambiguous canonical Unicode directory candidates for {uri}: "
-                f"{', '.join(p.name for p in matches)}",
-                reason="ambiguous_match",
-                uri=uri,
-                candidates=tuple(matches),
-            )
-        if not matches:
+        matched = _match_directory_entry(current, segment, uri=uri)
+        if matched is None:
             raise AssetResolutionError(
                 f"external asset does not exist: {uri}",
                 reason="missing",
                 uri=uri,
             )
-        resolved_child = _ensure_within_workspace(matches[0], resolved_root, uri)
+        entry, seg_kind = matched
+        resolved_child = _ensure_within_workspace(entry, resolved_root, uri)
         if not resolved_child.is_dir():
             raise AssetResolutionError(
                 f"external asset parent is not a directory: {uri}",
                 reason="missing",
                 uri=uri,
             )
-        used_unicode_parent = True
-        current = resolved_child
+        if seg_kind == "unicode_equivalent":
+            used_unicode_parent = True
+        current = resolved_child if entry.is_symlink() else entry
 
     if not current.is_dir():
         raise AssetResolutionError(
@@ -531,53 +580,8 @@ def resolve_verified_asset(
         )
 
     leaf = parts[-1]
-    exact_leaf = current / leaf
-    if os.path.lexists(exact_leaf):
-        return _verify_file_candidate(
-            uri=uri,
-            workspace=reference.workspace,
-            requested_path=direct,
-            candidate=exact_leaf,
-            resolved_root=resolved_root,
-            match_kind="unicode_equivalent" if used_unicode_parent else "exact",
-            expected_sha256=normalized_expected,
-            expected_size_bytes=expected_size_bytes,
-            enforce_filename_digest=True,
-        )
-
-    # 2b. Canonical Unicode equivalent for the leaf filename in the resolved parent.
-    leaf_nfc = unicodedata.normalize("NFC", leaf)
-    unicode_matches = sorted(
-        (
-            entry
-            for entry in current.iterdir()
-            if unicodedata.normalize("NFC", entry.name) == leaf_nfc
-        ),
-        key=lambda p: p.name,
-    )
-    if len(unicode_matches) > 1:
-        raise AssetResolutionError(
-            f"ambiguous canonical Unicode filename candidates for {uri}: "
-            f"{', '.join(p.name for p in unicode_matches)}",
-            reason="ambiguous_match",
-            uri=uri,
-            candidates=tuple(unicode_matches),
-        )
-    if len(unicode_matches) == 1:
-        return _verify_file_candidate(
-            uri=uri,
-            workspace=reference.workspace,
-            requested_path=direct,
-            candidate=unicode_matches[0],
-            resolved_root=resolved_root,
-            match_kind="unicode_equivalent",
-            expected_sha256=normalized_expected,
-            expected_size_bytes=expected_size_bytes,
-            enforce_filename_digest=True,
-        )
-
-    # 3. Content-addressed SHA-256 extension-variant resolution in the same parent directory.
     parsed_leaf = parse_content_addressed_name(leaf)
+    target_digest: str | None = None
     if parsed_leaf is not None:
         leaf_digest, _leaf_ext = parsed_leaf
         if normalized_expected is not None and normalized_expected != leaf_digest:
@@ -588,41 +592,39 @@ def resolve_verified_asset(
                 uri=uri,
             )
         target_digest = normalized_expected or leaf_digest
-        variant_matches = sorted(
-            (
-                entry
-                for entry in current.iterdir()
-                if not entry.name.startswith(".")
-                and (parsed := parse_content_addressed_name(entry.name)) is not None
-                and parsed[0] == target_digest
-            ),
-            key=lambda p: p.name,
-        )
-        if len(variant_matches) > 1:
-            raise AssetResolutionError(
-                f"ambiguous content-addressed attachment variants for {uri}: "
-                f"{', '.join(p.name for p in variant_matches)}",
-                reason="ambiguous_match",
-                uri=uri,
-                candidates=tuple(variant_matches),
-            )
-        if len(variant_matches) == 1:
-            return _verify_file_candidate(
-                uri=uri,
-                workspace=reference.workspace,
-                requested_path=direct,
-                candidate=variant_matches[0],
-                resolved_root=resolved_root,
-                match_kind="extension_variant",
-                expected_sha256=target_digest,
-                expected_size_bytes=expected_size_bytes,
-                enforce_filename_digest=True,
-            )
 
-    raise AssetResolutionError(
-        f"external asset does not exist: {uri}",
-        reason="missing",
+    leaf_match = _match_directory_entry(
+        current,
+        leaf,
         uri=uri,
+        allow_extension_variant=parsed_leaf is not None,
+        target_digest=target_digest,
+    )
+    if leaf_match is None:
+        raise AssetResolutionError(
+            f"external asset does not exist: {uri}",
+            reason="missing",
+            uri=uri,
+        )
+
+    matched_entry, leaf_kind = leaf_match
+    if leaf_kind == "extension_variant":
+        overall_kind = "extension_variant"
+    elif leaf_kind == "unicode_equivalent" or used_unicode_parent:
+        overall_kind = "unicode_equivalent"
+    else:
+        overall_kind = "exact"
+
+    return _verify_file_candidate(
+        uri=uri,
+        workspace=reference.workspace,
+        requested_path=direct,
+        candidate=matched_entry,
+        resolved_root=resolved_root,
+        match_kind=overall_kind,
+        expected_sha256=target_digest if leaf_kind == "extension_variant" else normalized_expected,
+        expected_size_bytes=expected_size_bytes,
+        enforce_filename_digest=True,
     )
 
 

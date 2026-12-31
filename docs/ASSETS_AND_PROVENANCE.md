@@ -54,12 +54,18 @@ BookWorks handles these variants safely in `resolve_verified_asset()`
 1. **SHA-256 is authoritative:** content-addressed filenames and declared
    `sha256` fields are verified against the actual file bytes before accepting
    any match.
-2. **Non-destructive resolution order (within the named workspace only):**
-   - Exact path match.
-   - Unique canonical Unicode equivalent (NFC/NFD) across directory and leaf
-     filename segments.
-   - Unique content-addressed SHA-256 extension variant in the same parent
-     directory.
+2. **Non-destructive resolution order (within the named workspace only, using actual stored directory-entry spellings):**
+   - Exact stored spelling at every directory and filename segment -> `exact`
+     (exact matches always take priority over canonical equivalents; if a
+     filesystem such as HFS+ normalizes the stored directory entry itself to
+     match the requested spelling, `exact` reflects the actual stored name).
+   - Unique canonical Unicode equivalent (NFC/NFD) at any directory or leaf
+     segment when the stored directory entry differs from the requested
+     spelling -> `unicode_equivalent` (consistent on both Linux ext4 and
+     normalization-insensitive filesystems such as macOS APFS, without
+     reporting the matched file as a false self-alias sibling).
+   - Unique content-addressed SHA-256 extension variant in the resolved parent
+     directory -> `extension_variant`.
 3. **Fail-closed rejections:**
    - `hash_mismatch` / `size_mismatch`: bytes do not match authoritative SHA-256
      or declared size.
