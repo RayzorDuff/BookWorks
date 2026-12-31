@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-31
+
 ### Fixes
 
 - Resolve content-addressed attachments across extensionless, `.blob`, and MIME-extension variants as well as canonical Unicode (NFC/NFD) path equivalents without rewriting archives or manifests; preserve SHA-256 as the authoritative identity, use deterministic MIME-based extensions for new blobs, reject hash mismatches, ambiguous candidates, cross-workspace fallback, and unsafe paths, and add a read-only integrity audit (`validate_assets.py --audit`, `make audit-assets`).

@@ -4,7 +4,7 @@ A publishing and knowledge-stewardship engine. It builds versioned, profiled
 publications (DOCX, PDF, HTML) from Markdown and YAML, with source provenance,
 external evidence storage, property and map tooling, and delivery packaging.
 
-Current framework version: **1.0.0**.
+Current framework version: **1.1.0**.
 Formal releases are identified by reviewed Git tags.
 
 ## Engine and collections
