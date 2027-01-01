@@ -89,6 +89,10 @@ features:
     example: shared/fixtures/loc-newspaper-page/issue.json
     tests:
     - shared/tests/test_loc_newspaper_page.py
+  historical-archive-evidence:
+    example: examples/evidence/extraction/processed/extraction-example-newspaper-page.yml
+    tests:
+    - shared/tests/test_historical_evidence.py
   engine-documentation:
     example: docs/README.md
     tests:

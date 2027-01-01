@@ -1,0 +1,58 @@
+id: source-example-newspaper-page-ocr
+record_type: source_document
+title: Synthetic newspaper page, OCR text
+status: active
+confidence: low
+asset:
+  uri: bwasset://example-sources/newspapers/example-valley-ledger/1901-04-05/ed-1/page-3.ocr.txt
+  original_filename: page-3.ocr.txt
+  media_type: text/plain
+  format: txt
+  size_bytes: 170
+  sha256: dcb2a7e7a32c3bc9c7bb749db2c4640a6528bf018c58092d45924e0dc12669f8
+facts:
+  document_type: ocr_text
+  document_date: '1901-04-05'
+  publication_date: '1901-04-05'
+  related_document_ids:
+  - source-example-newspaper-page
+  publication_ids:
+  - irrigation-notes
+privacy:
+  sensitivity: public
+  notes:
+  - Synthetic.
+provenance:
+  intake_method: repository_fixture
+  intake_date: '2026-01-01'
+  acquired_from: BookWorks examples
+  retrieved_at: '2026-01-01T00:00:00+00:00'
+  archive_identifiers:
+    archive: Invented State Newspaper Archive
+    lccn: sn00000000
+    issue_date: '1901-04-05'
+    edition: 1
+    page_sequence: 3
+    item_url: https://newspapers.example/sn00000000/1901-04-05/ed-1/seq-3/
+  rights:
+    statement: Invented content; no rights reserved.
+    source: Synthetic
+    checked_on: '2026-01-01'
+  notes:
+  - Machine output, kept with its errors. Never corrected in place.
+extraction:
+  status: needs_review
+  method: ocr
+  source_paths:
+  - bwasset://example-sources/newspapers/example-valley-ledger/1901-04-05/ed-1/page-3.png
+  ocr:
+    engine: Invented OCR
+    engine_version: '0.0'
+    produced_by: archive
+    language: eng
+    derived_from_document_id: source-example-newspaper-page
+    derived_from_sha256: 684c104ed06f397e22877c11748462ef9cfdf545bd4586fe251942b7055610d8
+  limitations:
+  - Reads the 1 in 'April 15' as a lowercase L.
+open_questions: []
+review_notes: []

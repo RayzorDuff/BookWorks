@@ -5,19 +5,22 @@
 ### Security
 
 - Enforce one containment policy for figure, table, cover, bibliography, logo, chapter-artwork, SVG, and stylesheet paths before any renderer runs (#8): reject traversal, unexpected absolute paths, `file:` URLs, and symlink escapes in HTML, DOCX, and both PDF routes; keep configured source workspaces usable; and report escaping images in `make validate` and `make assets-verify`.
+
 ### Fixes
 
 - Preserve polygon transparency when a map is rasterized without `rsvg-convert` (#12): restate fill and stroke opacity in the form ImageMagick composites, keep unpainted canvas transparent, verify every fallback renderer against a synthetic translucent basemap before using it, and stop with the reason when none renders it faithfully instead of reporting success.
+- Report changed provider output as changed rather than as one missing and one new file when its name contains a content hash, and do not reuse staged output from a different area of interest or run mode (#7).
+- Remove promoted reconstruction output when its receipt cannot be completed, and refuse output files an adapter did not report (#7).
+- Add an offline-only adapter for one known Library of Congress newspaper page (#11), tested with invented responses. It keeps the issue record, page image, and OCR as separate files with their hashes, and refuses responses that do not match the request. It is not registered and cannot contact the Library of Congress.
+
 ### Additions
 
 - Add a bounded HTTP transport for acquisition providers (#7) that enforces byte, time, silence, request, redirect, spacing, host, and cancellation limits during a transfer, with a reviewed list of eight federal public-data providers that can use it. `make smoke` now runs through it. Live provider reconstruction remains disabled.
 - Run the reviewed adapters in the staged reconstruction pilot (#7), against an offline server only: an exact, expiring, single-use approval of each request; one network budget for the whole run; receipts that record network use and the approval; and verification of staged files before and after promotion.
 
-### Fixes
+### Documentation
 
-- Report changed provider output as changed rather than as one missing and one new file when its name contains a content hash, and do not reuse staged output from a different area of interest or run mode (#7).
-- Remove promoted reconstruction output when its receipt cannot be completed, and refuse output files an adapter did not report (#7).
-- Add an offline-only adapter for one known Library of Congress newspaper page (#11), tested with invented responses. It keeps the issue record, page image, and OCR as separate files with their hashes, and refuses responses that do not match the request. It is not registered and cannot contact the Library of Congress.
+- Assess free historical newspaper and archive sources (#11) with a capability matrix, a prioritized adapter plan, and a synthetic newspaper-page example covering identifiers, page references, checksums, OCR provenance, and the line between evidence and interpretation. No archive adapter is added.
 
 ## 1.1.0 - 2026-12-31
 
