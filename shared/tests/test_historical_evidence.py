@@ -48,6 +48,7 @@ class ExampleRecordTests(unittest.TestCase):
             identifiers = provenance["archive_identifiers"]
             self.assertEqual({"archive", "lccn", "issue_date", "edition", "page_sequence", "item_url"}, set(identifiers))
             self.assertEqual(identifiers["issue_date"], record["facts"]["publication_date"])
+            self.assertEqual(identifiers["issue_date"], record["facts"]["document_date"])  # shown in source tables
             self.assertRegex(provenance["retrieved_at"], r"T.*[+]00:00$")
             self.assertTrue(provenance["rights"]["statement"] and provenance["rights"]["checked_on"])
 

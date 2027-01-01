@@ -12,6 +12,7 @@ asset:
   sha256: dcb2a7e7a32c3bc9c7bb749db2c4640a6528bf018c58092d45924e0dc12669f8
 facts:
   document_type: ocr_text
+  document_date: '1901-04-05'
   publication_date: '1901-04-05'
   related_document_ids:
   - source-example-newspaper-page
