@@ -80,6 +80,7 @@ features:
     example: shared/scripts/reconstruct_provider_data.py
     tests:
     - shared/tests/test_provider_reconstruction.py
+    - shared/tests/test_bounded_reconstruction.py
   bounded-provider-transport:
     example: examples/smoke.py
     tests:
@@ -550,4 +551,4 @@ limitations:
 - 'print packaging: the example draws its own component books; renderer output is not checked for print readiness.'
 - 'gmail: no live mailbox is ever used by examples or CI.'
 - 'provider layout-change detection is tested on synthetic pages only; no live comparison.'
-- 'provider-reconstruction: explicitly restricted to dry-run and offline synthetic fixtures; live upstream execution is disabled until providers enforce streaming transfer, timeout, and rate bounds.'
+- 'provider-reconstruction: explicitly restricted to dry-run and offline fixtures. Eight reviewed adapters run through enforced network limits against a local server only; live upstream execution is disabled and has no approval mode.'

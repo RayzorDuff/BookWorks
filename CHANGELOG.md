@@ -11,6 +11,12 @@
 ### Additions
 
 - Add a bounded HTTP transport for acquisition providers (#7) that enforces byte, time, silence, request, redirect, spacing, host, and cancellation limits during a transfer, with a reviewed list of eight federal public-data providers that can use it. `make smoke` now runs through it. Live provider reconstruction remains disabled.
+- Run the reviewed adapters in the staged reconstruction pilot (#7), against an offline server only: an exact, expiring, single-use approval of each request; one network budget for the whole run; receipts that record network use and the approval; and verification of staged files before and after promotion.
+
+### Fixes
+
+- Report changed provider output as changed rather than as one missing and one new file when its name contains a content hash, and do not reuse staged output from a different area of interest or run mode (#7).
+- Remove promoted reconstruction output when its receipt cannot be completed, and refuse output files an adapter did not report (#7).
 
 ## 1.1.0 - 2026-12-31
 

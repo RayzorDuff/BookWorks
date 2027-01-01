@@ -40,7 +40,7 @@ and release versions.
 | Publication asset archiving & materialization | Implemented | `assets-inventory`, `assets-archive`, `assets-materialize`, `assets-verify` |
 | Composite volumes & print preflight | Implemented | Requires XeLaTeX for print-ready PDFs; synthetic print example included |
 | Acquisition provider registry & offline dry runs | Implemented | 28 registered providers; live checks are explicit and bounded |
-| Staged provider data/imagery reconstruction | Restricted pilot | Dry-run and offline synthetic fixtures only; live execution disabled pending provider transfer/timeout bounds |
+| Staged provider data/imagery reconstruction | Restricted pilot | Dry-run and offline fixtures only, including approved bounded runs of eight reviewed adapters; live execution disabled |
 | Standalone engine release workflow | Implemented | Standardized Make targets, deterministic notes, dry-run default publish |
 | Canva visual style extraction | Prototype | Read-only in-editor collector + local importer; no automated OAuth sync |
 
