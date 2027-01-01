@@ -42,8 +42,9 @@ redistributable public material must carry documented rights and attribution.
 - Publication asset archiving and materialization reject symlinks escaping the
   collection or artifact root and never overwrite differing archived copies.
 - Staged provider reconstruction defaults to dry-run, forbids staging into
-  existing source archives, requires explicit operator approval for live
-  fetches, and rejects provider outputs escaping the staging directory.
+  existing source archives, and rejects provider outputs escaping the staging
+  directory. It has no live mode: approved bounded runs reach only an offline
+  server on the same machine.
 
 ### Known containment limitations
 
