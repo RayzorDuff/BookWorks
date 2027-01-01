@@ -57,7 +57,8 @@ make smoke
 
 `examples/smoke.py` executes two bounded public requests (`fema-nfhl`
 `describe_layer` and `usgs-3dep` `query_point` at a public landmark) with
-strict time (90 s) and byte (5 MiB) limits, retaining nothing. It is never
+time (90 s), byte (5 MiB), request, and host limits enforced during the
+transfer, retaining nothing. It is never
 executed by `make test`, `make examples`, or public CI.
 
 ## Public GitHub Actions CI

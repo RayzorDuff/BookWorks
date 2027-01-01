@@ -8,6 +8,9 @@
 ### Fixes
 
 - Preserve polygon transparency when a map is rasterized without `rsvg-convert` (#12): restate fill and stroke opacity in the form ImageMagick composites, keep unpainted canvas transparent, verify every fallback renderer against a synthetic translucent basemap before using it, and stop with the reason when none renders it faithfully instead of reporting success.
+### Additions
+
+- Add a bounded HTTP transport for acquisition providers (#7) that enforces byte, time, silence, request, redirect, spacing, host, and cancellation limits during a transfer, with a reviewed list of eight federal public-data providers that can use it. `make smoke` now runs through it. Live provider reconstruction remains disabled.
 
 ## 1.1.0 - 2026-12-31
 
