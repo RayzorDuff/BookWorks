@@ -5,6 +5,7 @@
 ### Additions
 
 - Add a bounded HTTP transport for acquisition providers (#7) that enforces byte, time, silence, request, redirect, spacing, host, and cancellation limits during a transfer, with a reviewed list of eight federal public-data providers that can use it. `make smoke` now runs through it. Live provider reconstruction remains disabled.
+- Add an offline-only adapter for one known Library of Congress newspaper page (#11), tested with invented responses. It keeps the issue record, page image, and OCR as separate files with their hashes, and refuses responses that do not match the request. It is not registered and cannot contact the Library of Congress.
 
 ## 1.1.0 - 2026-12-31
 

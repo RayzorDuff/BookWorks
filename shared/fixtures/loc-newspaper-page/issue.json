@@ -1,0 +1,91 @@
+{
+  "item": {
+    "title": "The Example Valley Ledger (Invented), April 5, 1901",
+    "number_lccn": [
+      "sn00000000"
+    ],
+    "date_issued": "1901-04-05",
+    "number_edition": [
+      "1"
+    ],
+    "access_restricted": false,
+    "rights": [
+      "Invented content; no rights reserved."
+    ]
+  },
+  "segments": [
+    {
+      "id": "http://www.loc.gov/resource/sn00000000/1901-04-05/ed-1/invented-page-1",
+      "files": [
+        [
+          {
+            "url": "https://tile.loc.gov/image-services/iiif/service:invented:page1/full/pct:25/0/default.jpg",
+            "mimetype": "image/jpeg",
+            "width": 420,
+            "height": 150
+          },
+          {
+            "url": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page1.xml&format=alto_xml",
+            "mimetype": "text/xml"
+          }
+        ]
+      ],
+      "fulltext_service": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page1.xml&format=alto_xml"
+    },
+    {
+      "id": "http://www.loc.gov/resource/sn00000000/1901-04-05/ed-1/invented-page-2",
+      "files": [
+        [
+          {
+            "url": "https://tile.loc.gov/image-services/iiif/service:invented:page2/full/pct:25/0/default.jpg",
+            "mimetype": "image/jpeg",
+            "width": 420,
+            "height": 150
+          },
+          {
+            "url": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page2.xml&format=alto_xml",
+            "mimetype": "text/xml"
+          }
+        ]
+      ],
+      "fulltext_service": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page2.xml&format=alto_xml"
+    },
+    {
+      "id": "http://www.loc.gov/resource/sn00000000/1901-04-05/ed-1/invented-page-3",
+      "files": [
+        [
+          {
+            "url": "https://tile.loc.gov/image-services/iiif/service:invented:page3/full/pct:25/0/default.jpg",
+            "mimetype": "image/jpeg",
+            "width": 420,
+            "height": 150
+          },
+          {
+            "url": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page3.xml&format=alto_xml",
+            "mimetype": "text/xml"
+          }
+        ]
+      ],
+      "fulltext_service": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page3.xml&format=alto_xml"
+    },
+    {
+      "id": "http://www.loc.gov/resource/sn00000000/1901-04-05/ed-1/invented-page-4",
+      "files": [
+        [
+          {
+            "url": "https://tile.loc.gov/image-services/iiif/service:invented:page4/full/pct:25/0/default.jpg",
+            "mimetype": "image/jpeg",
+            "width": 420,
+            "height": 150
+          },
+          {
+            "url": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page4.xml&format=alto_xml",
+            "mimetype": "text/xml"
+          }
+        ]
+      ],
+      "fulltext_service": "https://tile.loc.gov/text-services/word-coordinates-service?segment=/service/invented/page4.xml&format=alto_xml"
+    }
+  ],
+  "timestamp": 1767225600
+}

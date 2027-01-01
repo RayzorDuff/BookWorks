@@ -95,6 +95,39 @@ Still required before live reconstruction can be enabled (#7):
 3. A `live` retrieval mode and the usage record in the receipt schema.
 4. Separately approved live smoke tests and operator acceptance.
 
+### Library of Congress newspaper page (fixtures only)
+
+**Status:** parser and adapter tested with invented responses. Not registered,
+and unable to contact the Library of Congress.
+
+`shared/providers/loc_newspaper_page.py` takes an LCCN, issue date, edition, and
+page. It does not search. It stores:
+
+| File | Contents |
+|---|---|
+| `issue-<hash>.json` | The issue record, exactly as received |
+| `page-N-<hash>.<jp2, tif or jpg>` | The page image, the best format listed |
+| `page-N-ocr-<hash>.xml` | The archive's OCR as ALTO, uncorrected |
+| `page-N-record-<hash>.json` | Identifiers, rights as stated, source addresses, hashes, and the OCR software if the file names it. `interpretation` is always empty. |
+
+- **Nothing is written** unless every response passes. It refuses a different
+  newspaper, date, or edition; other hosts; web pages such as a CAPTCHA; files
+  that are not what they claim; and restricted access.
+- **Rights** are copied, never judged. If the record states none, a person must
+  review it and set `allow_unstated_rights`.
+- **Repeats** create no new image, OCR, or page record. Changed content is stored
+  beside the old, and the result says what changed. A page with no OCR is
+  reported as `partial`.
+- **Speed:** at least six seconds between requests, from the Library's request
+  for [no more than 10 a minute](https://www.loc.gov/legal/).
+
+The Library documents the issue address, the text service, and the fields of an
+item, but not what a page entry contains. It also advises against relying on
+item fields. The module lists each assumption.
+
+Before any live use: one separately approved request to confirm those
+assumptions, a fresh check of the terms, and registration with an example job.
+
 ### Source record classification
 
 Rather than treating every cached file as an irreplaceable original, BookWorks
