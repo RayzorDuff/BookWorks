@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Documentation
+
+- Assess free historical newspaper and archive sources (#11) with a capability matrix, a prioritized adapter plan, and a synthetic newspaper-page example covering identifiers, page references, checksums, OCR provenance, and the line between evidence and interpretation. No archive adapter is added.
+
 ## 1.1.0 - 2026-12-31
 
 ### Fixes
