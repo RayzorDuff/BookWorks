@@ -35,9 +35,27 @@ jobs:
         with:
           python-version: '3.11'
       - uses: pandoc/actions/setup@v1
-      - name: Install the document renderer
+      - name: Install document and SVG renderers
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libreoffice-writer librsvg2-bin fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends libreoffice-writer librsvg2-bin fonts-dejavu-core imagemagick libcairo2
+      - name: Install Python engine and optional CI renderer
+        run: |
+          make setup
+          .venv/bin/python -m pip install CairoSVG==2.9.1
+          command -v rsvg-convert
+          command -v magick || command -v convert
+          .venv/bin/python -c 'import cairosvg; print(cairosvg.__version__)'
+      - name: Require SVG transparency coverage without skips
+        run: |
+          .venv/bin/python - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("shared/tests", pattern="test_svg_transparency.py")
+          if not suite.countTestCases():
+              raise SystemExit("SVG transparency tests not discovered")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped:
+              raise SystemExit("SVG transparency CI requires every renderer test to run successfully")
+          PY
       - name: Test the engine and build the synthetic examples
-        run: make setup test examples
+        run: make test examples

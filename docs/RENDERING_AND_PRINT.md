@@ -49,6 +49,26 @@ automated OAuth Canva sync. See
 [integrations/canva-app/README.md](../integrations/canva-app/README.md) for
 current boundaries.
 
+## Map rasterization and transparency
+
+Parcel and overview maps are composed as SVG, with translucent polygons over
+the imagery, and rasterized by `shared/scripts/convert_svg_to_png.py`. It uses
+the first renderer that can draw the map faithfully:
+
+| Renderer | Host | Transparency |
+|---|---|---|
+| `rsvg-convert` (librsvg) | Linux, macOS (`brew install librsvg`) | Reference renderer; install this where possible |
+| ImageMagick (`magick` / `convert`) | Linux, macOS | Its built-in SVG renderer ignores `fill-opacity` and `stroke-opacity`, so the engine restates them as `rgba()` paint first; group `opacity` is refused |
+| CairoSVG | any, if installed separately | Used when the check below passes; not an engine dependency |
+| Quick Look (`qlmanage`) | macOS only | Used when the check below passes; an unpainted canvas becomes white |
+
+Before a fallback draws an SVG that uses transparency, it must composite a
+small synthetic basemap correctly with the same kinds of transparency. A
+fallback that fails is skipped, and if none is left the command stops with the
+reason for each and leaves no PNG. Masks, filters, translucent gradient stops,
+and transparency set in a `<style>` block are not checked, so those need
+`rsvg-convert`. An SVG without transparency skips the check.
+
 ## Print production, composite volumes, and preflight
 
 Print-ready volumes use XeLaTeX (`BOOKWORKS_PDF_BACKEND=latex`) together with
