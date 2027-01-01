@@ -47,10 +47,53 @@ Schema `shared/schemas/reproducibility-receipt.schema.json` and offline
 synthetic data + imagery tests in
 `shared/tests/test_provider_reconstruction.py`.
 
-**Live upstream reconstruction is intentionally disabled** in this pilot
-because existing BookWorks providers do not yet enforce streaming
-transfer-byte, per-request timeout, and rate bounds during upstream fetches.
-Do not rely on post-hoc byte accounting as a live network transfer limit.
+**Live upstream reconstruction is intentionally disabled.** A transport that
+enforces limits during the transfer now exists (next section), but
+`reconstruct_provider_data.py` is not connected to it, and enabling live mode
+needs its own review and approval. Do not rely on post-hoc byte accounting as a
+live network transfer limit.
+
+### Enforced network limits (`BoundedTransport`)
+
+**Status:** implemented and tested offline; used by `make smoke` only.
+
+`shared/providers/bounded_http.py` replaces `urlopen` for providers that accept
+an `opener`. One transport holds one budget for one provider call:
+
+| Limit | Enforcement |
+|---|---|
+| Bytes | Every byte received is counted, including headers, redirects, and error bodies. An announced length over the limit is refused before the body is read. |
+| Total time | Checked while connecting, reading, and waiting, so a slow trickle cannot outlast it |
+| Silence | Longest wait for the next byte; a provider's own longer timeout is shortened |
+| Requests and redirects | Counted together with retries; redirects have their own ceiling too |
+| Spacing | Minimum interval between request starts, including after failures |
+| Hosts | Exact host names over HTTPS, checked again on every redirect and against private addresses |
+| Cancellation | A `threading.Event`, noticed within a fraction of a second |
+
+After any limit is hit the transport stays closed, so a provider's retry loop
+cannot spend more. Requests carrying credentials are refused. `usage()` reports
+counts, host names, and limits for a receipt, never URLs or headers.
+
+`shared/providers/bounded.py` lists the providers that can use it:
+`fema-nfhl`, `noaa-swdi`, `usda-cdl`, `usda-naip`, `usda-ssurgo`, `usfws-nwi`,
+`usgs-3dep`, and `usgs-3dhp`. All are U.S. federal public-domain sources. Every
+other provider is refused. Most county adapters accept an opener but have not
+been reviewed for this; `govos-publicsearch` drives a browser and
+`nebraska-assessors-online` builds its own session, so neither can use it as
+written; `gmail` and `manual` hold original evidence and are never replayed.
+
+Limits of the transport itself: proxy settings are ignored, a name lookup that
+hangs is abandoned rather than stopped, a TLS handshake delays cancellation by
+up to the silence limit, and decompression performed by a provider is not
+counted.
+
+Still required before live reconstruction can be enabled (#7):
+
+1. An approval step that names the providers and operations for one run.
+2. A transport per target inside `reconstruct_stage`, sharing one run budget,
+   with a check of `transport.violation` before any output is promoted.
+3. A `live` retrieval mode and the usage record in the receipt schema.
+4. Separately approved live smoke tests and operator acceptance.
 
 ### Source record classification
 
@@ -134,8 +177,8 @@ Safety guards enforced by `reconstruct_provider_data.py`:
 
 ### Known limitations (what cannot be reconstructed reliably)
 
-- Live upstream reconstruction is disabled until provider adapters enforce
-  streaming transfer-byte, timeout, and rate bounds.
+- Live upstream reconstruction is disabled. Eight providers can run within
+  enforced network limits; the reconstruction tool does not yet use them.
 - Private correspondence, scanned originals, authenticated sources, and
   human-reviewed worksheets.
 - Portals requiring interactive login, session cookies, CAPTCHAs, or private

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Additions
+
+- Add a bounded HTTP transport for acquisition providers (#7) that enforces byte, time, silence, request, redirect, spacing, host, and cancellation limits during a transfer, with a reviewed list of eight federal public-data providers that can use it. `make smoke` now runs through it. Live provider reconstruction remains disabled.
+
 ## 1.1.0 - 2026-12-31
 
 ### Fixes

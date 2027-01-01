@@ -74,6 +74,10 @@ features:
     example: shared/scripts/reconstruct_provider_data.py
     tests:
     - shared/tests/test_provider_reconstruction.py
+  bounded-provider-transport:
+    example: examples/smoke.py
+    tests:
+    - shared/tests/test_bounded_transport.py
   engine-documentation:
     example: docs/README.md
     tests:
