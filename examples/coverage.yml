@@ -85,6 +85,10 @@ features:
     example: examples/smoke.py
     tests:
     - shared/tests/test_bounded_transport.py
+  loc-newspaper-page-adapter:
+    example: shared/fixtures/loc-newspaper-page/issue.json
+    tests:
+    - shared/tests/test_loc_newspaper_page.py
   engine-documentation:
     example: docs/README.md
     tests:
@@ -550,5 +554,6 @@ limitations:
 - 'canva: fixtures only; no live Canva account.'
 - 'print packaging: the example draws its own component books; renderer output is not checked for print readiness.'
 - 'gmail: no live mailbox is ever used by examples or CI.'
+- 'loc-newspaper-page: tested with invented responses only and not registered; the contents of a page entry are assumed from documentation that does not describe them.'
 - 'provider layout-change detection is tested on synthetic pages only; no live comparison.'
 - 'provider-reconstruction: explicitly restricted to dry-run and offline fixtures. Eight reviewed adapters run through enforced network limits against a local server only; live upstream execution is disabled and has no approval mode.'

@@ -17,6 +17,7 @@
 
 - Report changed provider output as changed rather than as one missing and one new file when its name contains a content hash, and do not reuse staged output from a different area of interest or run mode (#7).
 - Remove promoted reconstruction output when its receipt cannot be completed, and refuse output files an adapter did not report (#7).
+- Add an offline-only adapter for one known Library of Congress newspaper page (#11), tested with invented responses. It keeps the issue record, page image, and OCR as separate files with their hashes, and refuses responses that do not match the request. It is not registered and cannot contact the Library of Congress.
 
 ## 1.1.0 - 2026-12-31
 
