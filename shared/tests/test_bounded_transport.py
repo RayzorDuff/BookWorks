@@ -24,6 +24,7 @@ from providers import bounded, bounded_http  # noqa: E402
 from providers.arcgis_rest import ArcGISRESTClient  # noqa: E402
 from providers.bounded_http import BoundedTransport, TransportLimitError, TransportLimits  # noqa: E402
 from providers.usda_cdl import CropScapeClient  # noqa: E402
+from shared.tests.offline_https import OfflineHTTPS  # noqa: E402
 
 HOST = "127.0.0.1"
 
@@ -264,6 +265,35 @@ class DestinationTests(TransportCase):
     def test_environment_proxy_is_ignored(self):
         with mock.patch.dict("os.environ", {"http_proxy": "http://127.0.0.1:9", "https_proxy": "http://127.0.0.1:9"}):
             self.assertEqual(self.transport().open(self.url("ok")).status, 200)
+
+
+class EncryptedTests(unittest.TestCase):
+    """The same limits over real TLS, to a local server answering for public names."""
+
+    def setUp(self):
+        self.remote = OfflineHTTPS(self, {"data.example"})
+        self.limits = TransportLimits(allowed_hosts=frozenset({"data.example", "other.example"}),
+                                      max_bytes=50_000, min_interval_seconds=0)
+
+    def test_certificate_is_checked_against_the_host(self):
+        self.remote.answer(lambda *_: (200, {}, b"ok"))
+        transport = self.remote.transport(self.limits)
+        self.assertTrue(transport.loopback_only)
+        self.assertFalse(BoundedTransport(self.limits).loopback_only)
+        self.assertEqual(transport.open("https://data.example/x").read(), b"ok")
+        with self.assertRaisesRegex(URLError, "CERTIFICATE_VERIFY_FAILED"):
+            self.remote.transport(self.limits).open("https://other.example/x")  # not named in the certificate
+        with self.assertRaisesRegex(URLError, "CERTIFICATE_VERIFY_FAILED"):
+            BoundedTransport(self.limits, loopback_fixture=True).open("https://data.example/x")  # not trusted
+        self.assertEqual(len(self.remote.seen), 1)
+
+    def test_bytes_stop_during_an_encrypted_transfer(self):
+        self.remote.answer(lambda *_: (200, {"Transfer-Encoding": "identity", "Content-Length": ""}, b"x" * 5_000_000))
+        transport = self.remote.transport(self.limits)
+        with self.assertRaises(TransportLimitError) as caught:
+            transport.open("https://data.example/x").read()
+        self.assertEqual(caught.exception.reason, "bytes")
+        self.assertLessEqual(transport.bytes_received, 50_001)
 
 
 class ProviderTests(TransportCase):

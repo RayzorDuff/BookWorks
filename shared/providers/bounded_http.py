@@ -103,6 +103,11 @@ class BoundedTransport:
                 "elapsed_seconds": round(self._monotonic() - self._started, 6), "hosts": sorted(self.hosts),
                 "stopped_by": self.violation.reason if self.violation else None, "limits": limits}
 
+    @property
+    def loopback_only(self) -> bool:
+        """True for a test fixture transport, which cannot reach another machine."""
+        return self._loopback
+
     # ------------------------------------------------------------ enforcement
 
     def stop(self, reason: str, message: str) -> None:
