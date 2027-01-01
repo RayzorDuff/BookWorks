@@ -12,7 +12,7 @@ from pdf_backend import (Drawing, add_link, as_bytes, images, outline as read_ou
                          remove_footer_text, save, set_outline, text_in)
 import pypdfium2 as pdfium
 from publication_profiles import resolve_profile
-from engine_context import enter_collection
+from engine_context import enter_collection, require_within
 
 ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X")
 
@@ -37,6 +37,7 @@ def plan(book, profile):
 def component(part, profile, rebuild=False, checks=None, cfg=None):
     slug = part["slug"]
     folder = Path("publications") / slug
+    require_within(folder, Path("publications"))
     name = None if profile == "default" else profile
     effective = resolve_profile(load(folder/"book.yml"), name)
     checks, cfg = checks or {}, cfg or {}
@@ -52,6 +53,7 @@ def component(part, profile, rebuild=False, checks=None, cfg=None):
         subprocess.run(["make", "build-book", f"BOOK={folder}", "BUILD_PROFILE="+(name or ""),
                         "STYLE_OVERRIDE="], check=True)
     path = folder / "output" / (effective["output_basename"]+".pdf")
+    require_within(path, folder)
     receipt = path.with_name(slug+("-"+name if name else "")+"-build-receipt.yml")
     entry = artifact(slug, profile, path, receipt, effective["version"])
     reader = PdfReader(path)
@@ -73,7 +75,9 @@ def component(part, profile, rebuild=False, checks=None, cfg=None):
 
 
 def destination(book, profile):
-    return Path("build") / "composites" / book["slug"] / (book["slug"]+"-"+profile+".pdf")
+    path = Path("build") / "composites" / book["slug"] / (book["slug"]+"-"+profile+".pdf")
+    require_within(path, Path("build") / "composites")
+    return path
 
 
 def build(book, profile, rebuild=False):

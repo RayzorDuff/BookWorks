@@ -66,6 +66,11 @@ features:
     example: examples/property-atlas/bookworks.yml
     tests:
     - shared/tests/test_examples.py
+  renderer-path-containment:
+    example: examples/minimal-collection
+    tests:
+    - shared/tests/test_render_paths.py
+    - shared/tests/test_engine_collections.py
   engine-release-workflow:
     example: Makefile
     tests:

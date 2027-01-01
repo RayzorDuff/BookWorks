@@ -65,7 +65,10 @@ to the engine's or a neighboring collection's configuration.
   `build/`, `output/`, Canva manifests, and manifest adapters; engine version
   and commit pinning; duplicate publication slug rejection; single-workspace
   containment for `bwasset://` URIs.
-- **Known limitation:** figure, table, cover, bibliography, and logo paths
-  referenced inside Markdown or `book.yml` are not all uniformly checked for
-  symlink escape prior to rendering; treat collections and extensions as
-  trusted inputs. See [Security and privacy boundaries](SECURITY_AND_PRIVACY.md).
+- **Implemented:** one path policy, `shared/scripts/render_paths.py`, for every
+  figure, table, cover, bibliography, logo, SVG, and stylesheet input. It checks
+  the merged manuscript once, before the HTML, DOCX, LibreOffice PDF, and LaTeX
+  PDF routes diverge.
+- **Known limitation:** collection extensions and raw LaTeX are code; treat
+  collections as trusted inputs. See
+  [Security and privacy boundaries](SECURITY_AND_PRIVACY.md).

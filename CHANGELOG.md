@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- Enforce one containment policy for figure, table, cover, bibliography, logo, chapter-artwork, SVG, and stylesheet paths before any renderer runs (#8): reject traversal, unexpected absolute paths, `file:` URLs, and symlink escapes in HTML, DOCX, and both PDF routes; keep configured source workspaces usable; and report escaping images in `make validate` and `make assets-verify`.
+
 ## 1.1.0 - 2026-12-31
 
 ### Fixes
