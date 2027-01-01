@@ -5,6 +5,9 @@
 ### Security
 
 - Enforce one containment policy for figure, table, cover, bibliography, logo, chapter-artwork, SVG, and stylesheet paths before any renderer runs (#8): reject traversal, unexpected absolute paths, `file:` URLs, and symlink escapes in HTML, DOCX, and both PDF routes; keep configured source workspaces usable; and report escaping images in `make validate` and `make assets-verify`.
+### Fixes
+
+- Preserve polygon transparency when a map is rasterized without `rsvg-convert` (#12): restate fill and stroke opacity in the form ImageMagick composites, keep unpainted canvas transparent, verify every fallback renderer against a synthetic translucent basemap before using it, and stop with the reason when none renders it faithfully instead of reporting success.
 
 ## 1.1.0 - 2026-12-31
 

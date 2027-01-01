@@ -1,7 +1,19 @@
 #!/usr/bin/env python3
+"""Rasterize SVG maps to PNG without silently changing how they look.
+
+rsvg-convert is the reference renderer. The fallbacks used when it is missing do
+not all honor SVG transparency: ImageMagick's built-in renderer paints a
+`fill-opacity="0.1"` polygon fully opaque, hides the imagery below it and still
+exits successfully. A fallback is therefore accepted for a translucent SVG only
+after it has composited a small synthetic basemap correctly in this process.
+"""
 from __future__ import annotations
 
 import argparse
+import base64
+import copy
+import importlib.util
+from io import BytesIO
 import re
 import shutil
 import subprocess
@@ -10,6 +22,215 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+SVG_NS = "http://www.w3.org/2000/svg"
+SHAPES = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan"}
+PAINT = ("fill", "fill-opacity", "stroke", "stroke-opacity")
+# Transparency the canary below does not model. No fallback is trusted with it.
+UNVERIFIED_ELEMENTS = {"mask", "filter"}
+# Largest accepted difference per 8-bit channel between expected and rendered canary pixels.
+CANARY_TOLERANCE = 6
+
+
+class SVGTransparencyError(RuntimeError):
+    """A renderer cannot reproduce the transparency this SVG asks for."""
+
+
+def _local(element: ET.Element) -> str:
+    return element.tag.rsplit("}", 1)[-1] if isinstance(element.tag, str) else ""
+
+
+def _properties(element: ET.Element) -> dict[str, str]:
+    """Presentation attributes, overridden by the style attribute as in CSS."""
+    values = {key: value.strip() for key, value in element.attrib.items() if "}" not in key}
+    for declaration in values.pop("style", "").split(";"):
+        name, separator, value = declaration.partition(":")
+        if separator:
+            values[name.strip().lower()] = value.replace("!important", "").strip()
+    return values
+
+
+def _opacity(value: str | None) -> float:
+    if value is None:
+        return 1.0
+    try:
+        number = float(value[:-1]) / 100 if value.endswith("%") else float(value)
+    except ValueError as exc:
+        raise SVGTransparencyError(f"unsupported opacity value {value!r}") from exc
+    return min(1.0, max(0.0, number))
+
+
+def _color(value: str) -> tuple[int, int, int, float] | None:
+    """Resolve a plain SVG color, or None for paint servers and inherited keywords."""
+    from PIL import ImageColor
+
+    match = re.fullmatch(r"rgba?\(([^)]*)\)", value.strip(), re.I)
+    if match:
+        parts = [part for part in re.split(r"[\s,/]+", match.group(1).strip()) if part]
+        if len(parts) not in (3, 4):
+            return None
+        try:
+            red, green, blue = (round(float(part[:-1]) * 2.55) if part.endswith("%") else round(float(part))
+                                for part in parts[:3])
+        except ValueError:
+            return None
+        return red, green, blue, _opacity(parts[3]) if len(parts) == 4 else 1.0
+    try:
+        rgb = ImageColor.getrgb(value.strip())
+    except ValueError:
+        return None
+    return rgb[0], rgb[1], rgb[2], rgb[3] / 255 if len(rgb) == 4 else 1.0
+
+
+def _transparency_features(root: ET.Element) -> frozenset[str]:
+    """Name each way this SVG asks for transparency."""
+    found: set[str] = set()
+    for element in root.iter():
+        name = _local(element)
+        if name in UNVERIFIED_ELEMENTS:
+            found.add(f"<{name}>")
+        if name == "style" and re.search(r"opacity|rgba|hsla|mask|filter|#(?:[0-9a-f]{4}|[0-9a-f]{8})\b",
+                                         element.text or "", re.I):
+            found.add("<style> transparency")
+        values = _properties(element)
+        if name == "stop" and _opacity(values.get("stop-opacity")) < 1:
+            found.add("stop-opacity")
+        for key in ("opacity", "fill-opacity", "stroke-opacity"):
+            if _opacity(values.get(key)) < 1:
+                found.add(key)
+        for key in ("fill", "stroke", "stop-color"):
+            value = values.get(key, "")
+            if not re.match(r"(?:rgba?|hsla?)\(|#", value, re.I):
+                continue
+            color = _color(value)
+            if value.lower().startswith("hsl") or (color is not None and color[3] < 1):
+                found.add(f"{key} color alpha" if key != "stop-color" else "stop-opacity")
+    return frozenset(found)
+
+
+# Each fragment paints red at 25% over a basemap that is yellow on the left and blue on the right.
+CANARY_ALPHA = 0.25
+CANARY_BAND = 20
+CANARY = {
+    "fill-opacity": '<rect x="0" y="{y}" width="200" height="20" fill="#ff0000" fill-opacity="0.25"/>',
+    "stroke-opacity": '<path d="M 0,{mid} L 200,{mid}" fill="#ff0000" stroke="#ff0000" stroke-width="20" stroke-opacity="0.25"/>',
+    "fill color alpha": '<rect x="0" y="{y}" width="200" height="20" fill="rgba(255,0,0,0.25)"/>',
+    "stroke color alpha": '<path d="M 0,{mid} L 200,{mid}" fill="#ff0000" stroke="rgba(255,0,0,0.25)" stroke-width="20"/>',
+    "opacity": '<g opacity="0.25"><rect x="0" y="{y}" width="200" height="20" fill="#ff0000"/></g>',
+}
+
+
+def _canary_svg(features: list[str]) -> str:
+    from PIL import Image
+
+    height = CANARY_BAND * (len(features) + 1)
+    basemap = Image.new("RGB", (200, height), (0, 0, 255))
+    basemap.paste((255, 255, 0), (0, 0, 100, height))
+    data = BytesIO()
+    basemap.save(data, "PNG")
+    href = "data:image/png;base64," + base64.b64encode(data.getvalue()).decode("ascii")
+    bands = "".join(CANARY[feature].format(y=CANARY_BAND * row, mid=CANARY_BAND * row + CANARY_BAND // 2)
+                    for row, feature in enumerate(features, start=1))
+    return (f'<svg xmlns="{SVG_NS}" width="200" height="{height}" viewBox="0 0 200 {height}">'
+            f'<rect width="100%" height="100%" fill="white"/>'
+            f'<image x="0" y="0" width="200" height="{height}" preserveAspectRatio="none" href="{href}"/>'
+            f'{bands}</svg>')
+
+
+def _verify_transparency(backend, features: frozenset[str]) -> None:
+    """Raise unless the backend composites every requested kind of transparency."""
+    from PIL import Image
+
+    unverified = sorted(features - set(CANARY))
+    if unverified:
+        raise SVGTransparencyError(
+            f"cannot confirm that {', '.join(unverified)} would be preserved; install librsvg (rsvg-convert)")
+    ordered = sorted(features)
+    with tempfile.TemporaryDirectory(prefix="bookworks-svg-canary-") as directory:
+        svg, png = Path(directory) / "canary.svg", Path(directory) / "canary.png"
+        svg.write_text(_canary_svg(ordered), encoding="utf-8")
+        if not backend(svg, png, 200):
+            raise SVGTransparencyError("renderer is unavailable")
+        with Image.open(png) as image:
+            rendered = image.convert("RGBA")
+    if rendered.size != (200, CANARY_BAND * (len(ordered) + 1)):
+        raise SVGTransparencyError(f"transparency check rendered at {rendered.size!r}")
+    for row, feature in enumerate(["basemap", *ordered]):
+        for x, below in ((50, (255, 255, 0)), (150, (0, 0, 255))):
+            alpha = CANARY_ALPHA if row else 0
+            expected = (*(round(alpha * top + (1 - alpha) * base) for top, base in zip((255, 0, 0), below)), 255)
+            # Off the stroke's center line, where a zero-area fill may leave a hairline.
+            actual = rendered.getpixel((x, CANARY_BAND * row + CANARY_BAND // 4))
+            if any(abs(a - b) > CANARY_TOLERANCE for a, b in zip(actual, expected)):
+                raise SVGTransparencyError(
+                    f"does not preserve SVG transparency ({feature}: expected {expected}, rendered {actual})")
+
+
+def _explicit_alpha_svg(text: str) -> str:
+    """Restate fill and stroke transparency in the one form ImageMagick composites.
+
+    Its built-in renderer ignores fill-opacity and stroke-opacity, and blends a
+    translucent stroke wrongly when the same element is filled. An rgba() fill
+    followed by a separate rgba() stroke is the same picture and renders correctly.
+    """
+    root = ET.fromstring(text)
+    features = _transparency_features(root)
+    if not features:
+        return text
+    unsupported = sorted(features - {"fill-opacity", "stroke-opacity", "fill color alpha", "stroke color alpha"})
+    if unsupported:
+        raise SVGTransparencyError(f"cannot represent {', '.join(unsupported)}")
+    if any(_local(element) in {"use", "style"} for element in root.iter()):
+        raise SVGTransparencyError("cannot resolve transparency through <use> or <style>")
+
+    def restate(element: ET.Element, inherited: dict[str, str]) -> None:
+        own = _properties(element)
+        effective = {**inherited, **{key: own[key] for key in PAINT if own.get(key, "inherit") != "inherit"}}
+        for child in list(element):
+            restate(child, effective)
+        if _local(element) not in SHAPES:
+            for key in ("fill-opacity", "stroke-opacity"):
+                _set_property(element, key, None)
+            return
+        translucent = {}
+        for key in ("fill", "stroke"):
+            paint = effective[key]
+            color = None if paint.lower() == "none" else _color(paint)
+            alpha = _opacity(effective[f"{key}-opacity"])
+            if paint.lower() != "none" and color is None and alpha < 1:
+                raise SVGTransparencyError(f"cannot resolve translucent {key} {paint!r}")
+            _set_property(element, f"{key}-opacity", None)
+            if color is not None and color[3] * alpha < 1:
+                translucent[key] = f"rgba({color[0]},{color[1]},{color[2]},{color[3] * alpha:.6g})"
+                _set_property(element, key, translucent[key])
+        if "stroke" in translucent and effective["fill"].lower() != "none":
+            if len(element) or _local(element) in {"text", "tspan"}:
+                raise SVGTransparencyError("cannot separate the fill and translucent stroke of nested or text content")
+            outlines.append(element)
+
+    outlines: list[ET.Element] = []
+    restate(root, {"fill": "black", "fill-opacity": "1", "stroke": "none", "stroke-opacity": "1"})
+    parents = {child: parent for parent in root.iter() for child in parent}
+    for element in outlines:
+        outline = copy.deepcopy(element)
+        outline.attrib.pop("id", None)
+        _set_property(outline, "fill", "none")
+        _set_property(element, "stroke", "none")
+        parent = parents[element]
+        parent.insert(list(parent).index(element) + 1, outline)
+    ET.register_namespace("", SVG_NS)
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    return ET.tostring(root, encoding="unicode")
+
+
+def _set_property(element: ET.Element, name: str, value: str | None) -> None:
+    """Set or remove one property wherever the element declares it."""
+    kept = [part for part in element.attrib.get("style", "").split(";")
+            if part.strip() and part.partition(":")[0].strip().lower() != name]
+    if "style" in element.attrib:
+        element.attrib["style"] = ";".join(kept)
+    element.attrib.pop(name, None)
+    if value is not None:
+        element.attrib[name] = value
 
 
 def _svg_intrinsic_size(svg: Path) -> tuple[float, float] | None:
@@ -153,7 +374,7 @@ def _run_imagemagick(svg: Path, png: Path, width: int | None) -> bool:
         return False
     with tempfile.TemporaryDirectory(prefix="bookworks-svg-font-") as td:
         font_svg = Path(td) / svg.name
-        text = svg.read_text(encoding="utf-8")
+        text = _explicit_alpha_svg(svg.read_text(encoding="utf-8"))
         if Path(font).is_absolute():
             # Some Homebrew ImageMagick builds have an empty font registry even
             # though macOS system fonts are present.  In that case, remove SVG
@@ -168,7 +389,8 @@ def _run_imagemagick(svg: Path, png: Path, width: int | None) -> bool:
                 text,
             )
         font_svg.write_text(text, encoding="utf-8")
-        cmd = [exe, "-font", font, str(font_svg)]
+        # An unpainted canvas stays transparent, as it does with rsvg-convert.
+        cmd = [exe, "-background", "none", "-font", font, str(font_svg)]
         if width:
             cmd += ["-resize", f"{width}x"]
         cmd.append(str(png))
@@ -204,11 +426,20 @@ def _run_cairosvg(svg: Path, png: Path, width: int | None) -> bool:
         import cairosvg  # type: ignore
     except ImportError:
         return False
-    kwargs = {"url": str(svg), "write_to": str(png), "background_color": "white"}
+    kwargs = {"url": str(svg), "write_to": str(png)}
     if width:
         kwargs["output_width"] = width
     cairosvg.svg2png(**kwargs)
     return png.is_file() and png.stat().st_size > 0
+
+
+def _available(name: str) -> bool:
+    """Whether a fallback is installed, so an absent one is not reported as unfaithful."""
+    if name == "ImageMagick":
+        return bool(shutil.which("magick") or shutil.which("convert"))
+    if name == "macOS Quick Look":
+        return bool(shutil.which("qlmanage"))
+    return importlib.util.find_spec("cairosvg") is not None
 
 
 def convert_svg_to_png(svg: Path, png: Path | None = None, *, width: int | None = None) -> Path:
@@ -230,9 +461,19 @@ def convert_svg_to_png(svg: Path, png: Path | None = None, *, width: int | None 
         backends.append(("macOS Quick Look", _run_quicklook))
 
     expected_size = _expected_png_dimensions(svg, width)
+    try:
+        root = ET.fromstring(svg.read_text(encoding="utf-8"))
+    except ET.ParseError as exc:
+        raise RuntimeError(f"Could not rasterize {svg}: not well-formed SVG ({exc})") from exc
     failures: list[str] = []
+    features: frozenset[str] | None = None
     for name, backend in backends:
         try:
+            if name != "rsvg-convert":
+                if features is None:
+                    features = _transparency_features(root)
+                if features and _available(name):
+                    _verify_transparency(backend, features)
             if backend(svg, png, width):
                 actual_size = _png_dimensions(png)
                 if expected_size is not None and actual_size != expected_size:
@@ -250,7 +491,9 @@ def convert_svg_to_png(svg: Path, png: Path | None = None, *, width: int | None 
     detail = "; ".join(failures) if failures else "no supported converter was found"
     raise RuntimeError(
         f"Could not rasterize {svg} to PNG ({detail}). Install librsvg, ImageMagick, "
-        "or CairoSVG. On macOS, the built-in qlmanage converter is also supported."
+        "or CairoSVG. On macOS, the built-in qlmanage converter is also supported. "
+        "librsvg (rsvg-convert) renders every supported map; a fallback is refused when it "
+        "would not preserve the transparency of overlays."
     )
 
 

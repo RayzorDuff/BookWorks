@@ -28,6 +28,7 @@ features:
     - shared/tests/test_examples.py
     - shared/tests/test_spatial_provider.py
     - shared/tests/test_research_map_artifacts.py
+    - shared/tests/test_svg_transparency.py
   areas-of-interest:
     example: examples/property-atlas/catalogs/areas-of-interest
     tests:
