@@ -10,6 +10,7 @@ try:
 except ModuleNotFoundError:
     from shared.scripts.engine_context import engine_path, enter_collection
 from publication_profiles import resolve_profile
+from render_paths import RenderInputs, RenderPathError, declared_file, markdown_references
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--book', help='Validate one book directory, e.g. publications/field-notes')
@@ -29,10 +30,25 @@ collection = Path.cwd()
 
 def check_contained(yml: Path, field: str, value) -> None:
     """Declared inputs may not leave the collection, by traversal or symlink."""
-    for candidate in (yml.parent / str(value), Path(str(value))):
-        if candidate.exists() and not candidate.resolve().is_relative_to(collection.resolve()):
-            errors.append(f'{yml}: {field} leaves the collection: {value}')
-            return
+    try:
+        declared_file(collection, yml.parent, field, value)
+    except RenderPathError as exc:
+        if str(exc) not in errors:
+            errors.append(str(exc))
+
+
+def check_figures(yml: Path, names) -> None:
+    """Report images that leave the collection before a build is attempted."""
+    documents = [yml.parent / str(name) for name in names]
+    inputs = RenderInputs(collection, yml.parent, documents)
+    for document in documents:
+        if not document.is_file() or not document.resolve().is_relative_to(collection.resolve()):
+            continue
+        for value in markdown_references(document.read_text(encoding='utf-8', errors='replace')):
+            try:
+                inputs.check(value, f'{document}: figure')
+            except RenderPathError as exc:
+                errors.append(str(exc))
 
 
 if args.book:
@@ -125,6 +141,15 @@ for yml in book_paths:
             errors.append(f'{yml}: {field} not found: {rel}')
         if rel:
             check_contained(yml, field, rel)
+
+    if data.get('cover_image'):
+        check_contained(yml, 'cover_image', data['cover_image'])
+    logo = (data.get('presentation') or {}).get('cover_logo')
+    if logo and not str(logo).startswith('bookworks-source:'):
+        check_contained(yml, 'presentation.cover_logo', logo)
+    rendered = [data, *(data.get('profiles') or {}).values()]
+    check_figures(yml, dict.fromkeys(name for part in rendered if isinstance(part, dict)
+                                     for field in ('chapters', 'appendices') for name in part.get(field) or []))
 
     slug = data.get('slug')
     identity = str(slug or yml.parent.name)

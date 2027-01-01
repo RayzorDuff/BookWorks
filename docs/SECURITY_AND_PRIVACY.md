@@ -39,6 +39,13 @@ redistributable public material must carry documented rights and attribution.
 - Collection builds reject chapters, appendices, catalogs, Canva manifests,
   manifest adapters, `build/`, and `output/` paths that escape the collection
   (or publication) root, including via symlink.
+- Files referenced by a manuscript or named in `book.yml` (figures, tables,
+  covers, bibliographies, logos, chapter artwork, and files those SVGs and
+  stylesheets name in turn) must resolve inside the collection or, for
+  manuscript references, a configured source workspace. The check
+  (`shared/scripts/render_paths.py`) runs on Pandoc's parse of the merged
+  manuscript, so it applies equally to every output format and to content added
+  by generated includes and adapters. SVG entity declarations are refused.
 - Publication asset archiving and materialization reject symlinks escaping the
   collection or artifact root and never overwrite differing archived copies.
 - Staged provider reconstruction defaults to dry-run, forbids staging into
@@ -47,9 +54,16 @@ redistributable public material must carry documented rights and attribution.
 
 ### Known containment limitations
 
-- Figure, table, cover, bibliography, and logo paths inside Markdown or
-  `book.yml` are not all uniformly checked for symlink escape before Pandoc
-  or LibreOffice invocation.
+- The path check protects against mistakes and untrusted *content*, not
+  untrusted *code*. Raw LaTeX is checked for common file commands
+  (`\includegraphics`, `\input`, `\include`, and similar), but TeX can build a
+  file name in ways no scan can see.
+- Paths are checked immediately before rendering. A process that swaps a file
+  for a symlink between the check and the read is not detected.
+- `http:` and `https:` images are not files and are not refused; Pandoc may fetch
+  them. Materialize remote images to keep a build offline.
+- A WordPress media plan (`package_wordpress_media.py`) names its source files
+  explicitly, including absolute paths. Approving the plan approves those files.
 - Collection extensions (`shared/extensions/*.py`), Lua print hooks
   (`shared/pandoc/print_extensions.lua`), and `manifest_adapter` scripts execute
   code during builds. **Build only collections you trust.**

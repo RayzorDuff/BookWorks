@@ -45,6 +45,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest -v \
   shared/tests/test_attachment_portability.py \
   shared/tests/test_release_bookworks.py \
   shared/tests/test_provider_reconstruction.py \
+  shared/tests/test_render_paths.py \
   shared/tests/test_documentation.py
 ```
 
