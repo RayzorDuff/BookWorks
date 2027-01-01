@@ -1,0 +1,48 @@
+id: extraction-example-newspaper-page
+source_document: bwasset://example-sources/newspapers/example-valley-ledger/1901-04-05/ed-1/page-3.png
+source_document_id: source-example-newspaper-page
+source_type: newspaper_page
+review_status: in_review
+reviewed_on: null
+reviewed_by: null
+summary: Invented example separating what a page says from what a researcher concludes.
+facts:
+- id: gate-date-as-printed
+  assertion_type: factual_assertion
+  category: irrigation
+  confidence: high
+  statement: The Ledger reports that the company voted to open the upper gate on April
+    15.
+  date_observed: '1901-04-05'
+  citations:
+  - source_document_id: source-example-newspaper-page
+    page: 3
+    quoted_excerpt: voted to open the upper gate on April 15.
+    extraction_method: human_reading
+    verification_status: reviewed
+  - source_document_id: source-example-newspaper-page-ocr
+    page: 3
+    line_start: 3
+    line_end: 3
+    quoted_excerpt: and voted to open the upper gate on April l5.
+    extraction_method: ocr
+    verification_status: unverified
+  promoted_to_catalog: false
+- id: season-start-interpretation
+  assertion_type: editorial_interpretation
+  category: irrigation
+  confidence: low
+  statement: The 1901 irrigation season probably began in mid-April.
+  date_inferred: '1901-04-15'
+  citations:
+  - source_document_id: source-example-newspaper-page
+    page: 3
+    paraphrase: A vote to open a gate is not proof that it opened.
+    extraction_method: editorial_inference
+    verification_status: unverified
+  promoted_to_catalog: false
+  notes:
+  - Inference from one report; needs a second source.
+rejected_facts: []
+open_questions:
+- Did the gate open on the date voted?

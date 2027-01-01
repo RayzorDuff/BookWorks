@@ -1,0 +1,48 @@
+id: source-example-newspaper-page
+record_type: source_document
+title: Synthetic newspaper page
+status: active
+confidence: verified
+asset:
+  uri: bwasset://example-sources/newspapers/example-valley-ledger/1901-04-05/ed-1/page-3.png
+  original_filename: page-3.png
+  media_type: image/png
+  format: png
+  size_bytes: 3116
+  sha256: 684c104ed06f397e22877c11748462ef9cfdf545bd4586fe251942b7055610d8
+facts:
+  document_type: newspaper_page
+  publication_date: '1901-04-05'
+  related_document_ids:
+  - source-example-newspaper-page-ocr
+  publication_ids:
+  - irrigation-notes
+privacy:
+  sensitivity: public
+  notes:
+  - Synthetic.
+provenance:
+  intake_method: repository_fixture
+  intake_date: '2026-01-01'
+  acquired_from: BookWorks examples
+  retrieved_at: '2026-01-01T00:00:00+00:00'
+  archive_identifiers:
+    archive: Invented State Newspaper Archive
+    lccn: sn00000000
+    issue_date: '1901-04-05'
+    edition: 1
+    page_sequence: 3
+    item_url: https://newspapers.example/sn00000000/1901-04-05/ed-1/seq-3/
+  rights:
+    statement: Invented content; no rights reserved.
+    source: Synthetic
+    checked_on: '2026-01-01'
+  notes:
+  - The page image is the evidence. Its text is read from the OCR record and checked
+    here.
+extraction:
+  status: source_collected
+  source_paths:
+  - bwasset://example-sources/newspapers/example-valley-ledger/1901-04-05/ed-1/page-3.png
+open_questions: []
+review_notes: []
