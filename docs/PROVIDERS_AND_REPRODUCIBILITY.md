@@ -41,21 +41,21 @@ tests never access the network.
 
 ## Reproducible provider data and imagery (restricted pilot)
 
-**Status:** Explicitly restricted **dry-run and offline synthetic-fixture
-pilot** implemented in `shared/scripts/reconstruct_provider_data.py` with JSON
+**Status:** Explicitly restricted **dry-run and offline-fixture pilot**
+implemented in `shared/scripts/reconstruct_provider_data.py` with JSON
 Schema `shared/schemas/reproducibility-receipt.schema.json` and offline
 synthetic data + imagery tests in
 `shared/tests/test_provider_reconstruction.py`.
 
-**Live upstream reconstruction is intentionally disabled.** A transport that
-enforces limits during the transfer now exists (next section), but
-`reconstruct_provider_data.py` is not connected to it, and enabling live mode
-needs its own review and approval. Do not rely on post-hoc byte accounting as a
-live network transfer limit.
+**Live upstream reconstruction is intentionally disabled.** The reviewed
+adapters can run through the bounded transport below, but only against an
+offline server on the same machine. There is no live mode, flag, or approval
+that changes this; enabling one needs its own review.
 
 ### Enforced network limits (`BoundedTransport`)
 
-**Status:** implemented and tested offline; used by `make smoke` only.
+**Status:** implemented and tested offline, including over TLS. Used by bounded
+reconstruction and by `make smoke`.
 
 `shared/providers/bounded_http.py` replaces `urlopen` for providers that accept
 an `opener`. One transport holds one budget for one provider call:
@@ -87,13 +87,38 @@ hangs is abandoned rather than stopped, a TLS handshake delays cancellation by
 up to the silence limit, and decompression performed by a provider is not
 counted.
 
-Still required before live reconstruction can be enabled (#7):
+### Approved bounded runs
 
-1. An approval step that names the providers and operations for one run.
-2. A transport per target inside `reconstruct_stage`, sharing one run budget,
-   with a check of `transport.violation` before any output is promoted.
-3. A `live` retrieval mode and the usage record in the receipt schema.
-4. Separately approved live smoke tests and operator acceptance.
+**Status:** implemented, offline fixtures only.
+
+`reconstruct_stage(..., execute=True, fixture_transport=..., approval=...)` runs
+the real adapters through the transport. It refuses a transport that could reach
+another machine, or that does not carry exactly this run's limits.
+
+1. **Request.** `--write-approval-request FILE` writes every planned call: its
+   provider and version, operation, parameters, area, hosts, expected outputs,
+   and the limits for the whole run. Providers that cannot be bounded are left out.
+2. **Approve.** A person fills in `approved_by`, `approved_at`, and `expires_at`
+   (at most seven days later, with time zones).
+   `--check-approval FILE` checks the result without running anything.
+3. **Run.** Any difference from the approved request refuses the run before the
+   first connection. An approval is used once per staging root, under
+   `approvals/`. Reusing verified outputs does not use one.
+4. **Stage.** One request, byte, and time budget covers the whole run. Before
+   promotion, a limit or cancellation discards the output even if the adapter
+   hid it, and only reported plain files are accepted. Promoted files are read
+   back and compared with the receipt; if that fails, they are removed.
+
+The approval file records a decision; it does not prove who made it. Anyone who
+can edit the file can fill it in.
+
+Still required before live reconstruction can be considered (#7):
+
+1. A separate decision on whether and how to add a live mode, including who may
+   approve and where approvals are kept. Today's approvals name
+   `bounded_fixture` and would not be valid for it.
+2. Separately approved live smoke tests of the eight providers.
+3. Operator acceptance.
 
 ### Source record classification
 
@@ -118,12 +143,19 @@ Each target produces a schema-validated receipt conforming to
 - `provider`, `provider_version`, `operation`, and exact validated `parameters`
 - `provenance` (`job_id`, `source_document_id`, `source_uri`, per-output
   `baseline_outputs`, notes)
-- `retrieval` (`retrieved_at`, `mode` in `dry_run` / `synthetic_fixture`,
-  `elapsed_seconds`, `idempotent_reuse`, active `limits`)
+- `retrieval` (`retrieved_at`, `mode` in `dry_run` / `synthetic_fixture` /
+  `bounded_fixture`, `elapsed_seconds`, `idempotent_reuse`, active `limits`).
+  Bounded runs also require `approval_sha256` and `network`: requests, redirects,
+  bytes, hosts, limits, and what stopped the call. `network` is null when no call
+  was made. URLs, headers, and the approver's name are not copied here.
+- `staging_verification` (files read back after promotion), required for bounded
+  runs that produced output
 - `rights_and_attribution` (`license`, `attribution`, `redistribution_allowed`, notes)
 - `outputs` (per-output relative path, SHA-256, `size_bytes`, `media_type`,
   `comparison_status` distinguishing `exact_match`, `content_changed`,
-  `unverified_new`, and `missing_expected`, plus diff summary)
+  `unverified_new`, and `missing_expected`, plus diff summary). Adapters put part
+  of the content hash in file names, so a changed output is matched to its
+  baseline by the rest of the name, and `expected_path` records which one.
 - `limitations`
 
 ### Running a non-destructive dry run
@@ -138,9 +170,8 @@ Each target produces a schema-validated receipt conforming to
 
 Safety guards enforced by `reconstruct_provider_data.py`:
 
-- **Restricted to dry-run / offline synthetic fixtures:** `--execute` via CLI
-  is rejected until upstream providers enforce streaming transfer, timeout,
-  and rate limits.
+- **Restricted to dry-run / offline fixtures:** `--execute` via CLI is always
+  rejected, with or without an approval.
 - **Trusted test-only fixture interface:** programmatic execution via
   `reconstruct_stage(..., execute=True, synthetic_mode=True, providers={...})`
   is a trusted test-only interface that **requires** an explicitly injected,
@@ -178,7 +209,7 @@ Safety guards enforced by `reconstruct_provider_data.py`:
 ### Known limitations (what cannot be reconstructed reliably)
 
 - Live upstream reconstruction is disabled. Eight providers can run within
-  enforced network limits; the reconstruction tool does not yet use them.
+  enforced network limits, tested against an offline server only.
 - Private correspondence, scanned originals, authenticated sources, and
   human-reviewed worksheets.
 - Portals requiring interactive login, session cookies, CAPTCHAs, or private

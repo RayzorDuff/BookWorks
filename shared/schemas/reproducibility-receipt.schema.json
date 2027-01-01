@@ -120,6 +120,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "aoi_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       },
       "additionalProperties": true
@@ -141,7 +145,8 @@
         "mode": {
           "enum": [
             "dry_run",
-            "synthetic_fixture"
+            "synthetic_fixture",
+            "bounded_fixture"
           ]
         },
         "elapsed_seconds": {
@@ -175,6 +180,72 @@
             "min_interval_seconds": {
               "type": "number",
               "minimum": 0
+            },
+            "max_requests": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "approval_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "network": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "What the transport spent on this record; null when no call was made.",
+          "required": [
+            "requests",
+            "redirects",
+            "bytes_received",
+            "elapsed_seconds",
+            "hosts",
+            "stopped_by",
+            "limits"
+          ],
+          "properties": {
+            "requests": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "redirects": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bytes_received": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "elapsed_seconds": {
+              "type": "number",
+              "minimum": 0
+            },
+            "hosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "stopped_by": {
+              "enum": [
+                null,
+                "address",
+                "bytes",
+                "cancelled",
+                "credentials",
+                "host",
+                "redirects",
+                "requests",
+                "scheme",
+                "time"
+              ]
+            },
+            "limits": {
+              "type": "object"
             }
           },
           "additionalProperties": false
@@ -276,6 +347,13 @@
               "string",
               "null"
             ]
+          },
+          "expected_path": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Baseline output this was compared with; its name differs when the name contains a content hash."
           }
         },
         "additionalProperties": true
@@ -292,7 +370,89 @@
       "items": {
         "type": "string"
       }
+    },
+    "staging_verification": {
+      "type": "object",
+      "required": [
+        "files_verified",
+        "read_back_after_promotion"
+      ],
+      "properties": {
+        "files_verified": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "read_back_after_promotion": {
+          "const": true
+        }
+      },
+      "additionalProperties": false
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "retrieval": {
+            "properties": {
+              "mode": {
+                "const": "bounded_fixture"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "retrieval": {
+            "required": [
+              "network",
+              "approval_sha256"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "retrieval": {
+            "properties": {
+              "mode": {
+                "const": "bounded_fixture"
+              }
+            }
+          },
+          "reproducibility_status": {
+            "enum": [
+              "verified_exact",
+              "changed_requires_review",
+              "unverified_staged",
+              "partial"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "staging_verification"
+        ],
+        "properties": {
+          "retrieval": {
+            "properties": {
+              "network": {
+                "type": "object",
+                "properties": {
+                  "stopped_by": {
+                    "const": null
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }
