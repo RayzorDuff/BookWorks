@@ -41,6 +41,8 @@ except ModuleNotFoundError:
     from shared.scripts.engine_context import (CollectionError, canva_settings, enter_collection,
                                                local_config_path, require_within, scoped_artifact_root)
 
+from render_paths import RenderInputs
+
 STORE = "publication-assets"
 CANVA_CACHE = Path(".bookworks/canva")
 IMAGE_REF = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)|<img[^>]+src=[\"']([^\"']+)", re.I)
@@ -207,10 +209,16 @@ def parcel_map(folder: Path, version: str, name: str) -> tuple[Path, str] | None
 
 def survey(root: Path, archive: Archive, only: str | None = None) -> list[dict[str, str]]:
     tracked = tracked_files(root)
+    workspaces = RenderInputs(root, Path(only or ".")).roots
     rows = []
     for book in publications(root, only):
         for path, kind in sorted(required_assets(root, book).items()):
             present = (root / path).is_file()
+            try:
+                require_within(root / path, root, *workspaces)
+            except CollectionError:
+                rows.append({"publication": book.name, "path": path, "class": kind, "status": "unsafe"})
+                continue
             row = {"publication": book.name, "path": path, "class": kind,
                    "status": "tracked" if path in tracked else "present" if present else "missing"}
             if not present:
@@ -373,8 +381,11 @@ def main() -> int:
     if args.command == "inventory":
         print(yaml.safe_dump({"assets": rows}, sort_keys=False), end="")
         return 0
-    missing = [r for r in rows if r["status"] in ("missing", "archived")]
-    for row in missing:
+    unsafe = [r for r in rows if r["status"] == "unsafe"]
+    for row in unsafe:
+        print(f"UNSAFE: {row['path']} ({row['class']}) resolves outside the collection", file=sys.stderr)
+    missing = unsafe + [r for r in rows if r["status"] in ("missing", "archived")]
+    for row in missing[len(unsafe):]:
         print(f"MISSING: {row['path']} ({row['class']}"
               + (", available: run assets-materialize)" if row["status"] == "archived" else ")"), file=sys.stderr)
     print(f"Verified {len(rows) - len(missing)} of {len(rows)} required asset(s).")
