@@ -18,7 +18,7 @@ from pdf_backend import (Drawing, as_bytes, composite_on_white, decode_image,
                          outline as read_outline, placements, render as render_page,
                          replace_image, save, set_box, text_in, words)
 from build_composite import catalogs, component, destination, plan
-from engine_context import engine_path, enter_collection
+from engine_context import engine_path, enter_collection, require_within
 from paperback_cover import geometry, render
 from print_images import raster
 from publication_profiles import resolve_profile
@@ -58,11 +58,13 @@ def inputs(item):
                     raise ValueError("Composite stale or wrong audience")
     else:
         folder = Path("publications") / slug
+        require_within(folder, Path("publications"))
         book = resolve_profile(load(folder/"book.yml"), None if profile == "default" else profile)
         if item.get("clean") and book.get("highlight_policy", "none") != "none":
             raise ValueError("Only a clean manuscript is eligible")
         version = book["version"]
         path = folder/"output"/(book["output_basename"]+".pdf")
+        require_within(path, folder)
         suffix = "" if profile == "default" else "-"+profile
         receipt = path.with_name(slug+suffix+"-build-receipt.yml")
     if book["title"] != item["title"] or " ".join(item["lines"]) != item["title"]:

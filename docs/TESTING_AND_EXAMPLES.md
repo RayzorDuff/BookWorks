@@ -45,6 +45,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m unittest -v \
   shared/tests/test_attachment_portability.py \
   shared/tests/test_release_bookworks.py \
   shared/tests/test_provider_reconstruction.py \
+  shared/tests/test_render_paths.py \
   shared/tests/test_documentation.py
 ```
 
@@ -56,7 +57,8 @@ make smoke
 
 `examples/smoke.py` executes two bounded public requests (`fema-nfhl`
 `describe_layer` and `usgs-3dep` `query_point` at a public landmark) with
-strict time (90 s) and byte (5 MiB) limits, retaining nothing. It is never
+time (90 s), byte (5 MiB), request, and host limits enforced during the
+transfer, retaining nothing. It is never
 executed by `make test`, `make examples`, or public CI.
 
 ## Public GitHub Actions CI

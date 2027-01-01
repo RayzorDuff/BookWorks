@@ -41,16 +41,117 @@ tests never access the network.
 
 ## Reproducible provider data and imagery (restricted pilot)
 
-**Status:** Explicitly restricted **dry-run and offline synthetic-fixture
-pilot** implemented in `shared/scripts/reconstruct_provider_data.py` with JSON
+**Status:** Explicitly restricted **dry-run and offline-fixture pilot**
+implemented in `shared/scripts/reconstruct_provider_data.py` with JSON
 Schema `shared/schemas/reproducibility-receipt.schema.json` and offline
 synthetic data + imagery tests in
 `shared/tests/test_provider_reconstruction.py`.
 
-**Live upstream reconstruction is intentionally disabled** in this pilot
-because existing BookWorks providers do not yet enforce streaming
-transfer-byte, per-request timeout, and rate bounds during upstream fetches.
-Do not rely on post-hoc byte accounting as a live network transfer limit.
+**Live upstream reconstruction is intentionally disabled.** The reviewed
+adapters can run through the bounded transport below, but only against an
+offline server on the same machine. There is no live mode, flag, or approval
+that changes this; enabling one needs its own review.
+
+### Enforced network limits (`BoundedTransport`)
+
+**Status:** implemented and tested offline, including over TLS. Used by bounded
+reconstruction and by `make smoke`.
+
+`shared/providers/bounded_http.py` replaces `urlopen` for providers that accept
+an `opener`. One transport holds one budget for one provider call:
+
+| Limit | Enforcement |
+|---|---|
+| Bytes | Every byte received is counted, including headers, redirects, and error bodies. An announced length over the limit is refused before the body is read. |
+| Total time | Checked while connecting, reading, and waiting, so a slow trickle cannot outlast it |
+| Silence | Longest wait for the next byte; a provider's own longer timeout is shortened |
+| Requests and redirects | Counted together with retries; redirects have their own ceiling too |
+| Spacing | Minimum interval between request starts, including after failures |
+| Hosts | Exact host names over HTTPS, checked again on every redirect and against private addresses |
+| Cancellation | A `threading.Event`, noticed within a fraction of a second |
+
+After any limit is hit the transport stays closed, so a provider's retry loop
+cannot spend more. Requests carrying credentials are refused. `usage()` reports
+counts, host names, and limits for a receipt, never URLs or headers.
+
+`shared/providers/bounded.py` lists the providers that can use it:
+`fema-nfhl`, `noaa-swdi`, `usda-cdl`, `usda-naip`, `usda-ssurgo`, `usfws-nwi`,
+`usgs-3dep`, and `usgs-3dhp`. All are U.S. federal public-domain sources. Every
+other provider is refused. Most county adapters accept an opener but have not
+been reviewed for this; `govos-publicsearch` drives a browser and
+`nebraska-assessors-online` builds its own session, so neither can use it as
+written; `gmail` and `manual` hold original evidence and are never replayed.
+
+Limits of the transport itself: proxy settings are ignored, a name lookup that
+hangs is abandoned rather than stopped, a TLS handshake delays cancellation by
+up to the silence limit, and decompression performed by a provider is not
+counted.
+
+### Approved bounded runs
+
+**Status:** implemented, offline fixtures only.
+
+`reconstruct_stage(..., execute=True, fixture_transport=..., approval=...)` runs
+the real adapters through the transport. It refuses a transport that could reach
+another machine, or that does not carry exactly this run's limits.
+
+1. **Request.** `--write-approval-request FILE` writes every planned call: its
+   provider and version, operation, parameters, area, hosts, expected outputs,
+   and the limits for the whole run. Providers that cannot be bounded are left out.
+2. **Approve.** A person fills in `approved_by`, `approved_at`, and `expires_at`
+   (at most seven days later, with time zones).
+   `--check-approval FILE` checks the result without running anything.
+3. **Run.** Any difference from the approved request refuses the run before the
+   first connection. An approval is used once per staging root, under
+   `approvals/`. Reusing verified outputs does not use one.
+4. **Stage.** One request, byte, and time budget covers the whole run. Before
+   promotion, a limit or cancellation discards the output even if the adapter
+   hid it, and only reported plain files are accepted. Promoted files are read
+   back and compared with the receipt; if that fails, they are removed.
+
+The approval file records a decision; it does not prove who made it. Anyone who
+can edit the file can fill it in.
+
+Still required before live reconstruction can be considered (#7):
+
+1. A separate decision on whether and how to add a live mode, including who may
+   approve and where approvals are kept. Today's approvals name
+   `bounded_fixture` and would not be valid for it.
+2. Separately approved live smoke tests of the eight providers.
+3. Operator acceptance.
+
+### Library of Congress newspaper page (fixtures only)
+
+**Status:** parser and adapter tested with invented responses. Not registered,
+and unable to contact the Library of Congress.
+
+`shared/providers/loc_newspaper_page.py` takes an LCCN, issue date, edition, and
+page. It does not search. It stores:
+
+| File | Contents |
+|---|---|
+| `issue-<hash>.json` | The issue record, exactly as received |
+| `page-N-<hash>.<jp2, tif or jpg>` | The page image, the best format listed |
+| `page-N-ocr-<hash>.xml` | The archive's OCR as ALTO, uncorrected |
+| `page-N-record-<hash>.json` | Identifiers, rights as stated, source addresses, hashes, and the OCR software if the file names it. `interpretation` is always empty. |
+
+- **Nothing is written** unless every response passes. It refuses a different
+  newspaper, date, or edition; other hosts; web pages such as a CAPTCHA; files
+  that are not what they claim; and restricted access.
+- **Rights** are copied, never judged. If the record states none, a person must
+  review it and set `allow_unstated_rights`.
+- **Repeats** create no new image, OCR, or page record. Changed content is stored
+  beside the old, and the result says what changed. A page with no OCR is
+  reported as `partial`.
+- **Speed:** at least six seconds between requests, from the Library's request
+  for [no more than 10 a minute](https://www.loc.gov/legal/).
+
+The Library documents the issue address, the text service, and the fields of an
+item, but not what a page entry contains. It also advises against relying on
+item fields. The module lists each assumption.
+
+Before any live use: one separately approved request to confirm those
+assumptions, a fresh check of the terms, and registration with an example job.
 
 ### Source record classification
 
@@ -75,12 +176,19 @@ Each target produces a schema-validated receipt conforming to
 - `provider`, `provider_version`, `operation`, and exact validated `parameters`
 - `provenance` (`job_id`, `source_document_id`, `source_uri`, per-output
   `baseline_outputs`, notes)
-- `retrieval` (`retrieved_at`, `mode` in `dry_run` / `synthetic_fixture`,
-  `elapsed_seconds`, `idempotent_reuse`, active `limits`)
+- `retrieval` (`retrieved_at`, `mode` in `dry_run` / `synthetic_fixture` /
+  `bounded_fixture`, `elapsed_seconds`, `idempotent_reuse`, active `limits`).
+  Bounded runs also require `approval_sha256` and `network`: requests, redirects,
+  bytes, hosts, limits, and what stopped the call. `network` is null when no call
+  was made. URLs, headers, and the approver's name are not copied here.
+- `staging_verification` (files read back after promotion), required for bounded
+  runs that produced output
 - `rights_and_attribution` (`license`, `attribution`, `redistribution_allowed`, notes)
 - `outputs` (per-output relative path, SHA-256, `size_bytes`, `media_type`,
   `comparison_status` distinguishing `exact_match`, `content_changed`,
-  `unverified_new`, and `missing_expected`, plus diff summary)
+  `unverified_new`, and `missing_expected`, plus diff summary). Adapters put part
+  of the content hash in file names, so a changed output is matched to its
+  baseline by the rest of the name, and `expected_path` records which one.
 - `limitations`
 
 ### Running a non-destructive dry run
@@ -95,9 +203,8 @@ Each target produces a schema-validated receipt conforming to
 
 Safety guards enforced by `reconstruct_provider_data.py`:
 
-- **Restricted to dry-run / offline synthetic fixtures:** `--execute` via CLI
-  is rejected until upstream providers enforce streaming transfer, timeout,
-  and rate limits.
+- **Restricted to dry-run / offline fixtures:** `--execute` via CLI is always
+  rejected, with or without an approval.
 - **Trusted test-only fixture interface:** programmatic execution via
   `reconstruct_stage(..., execute=True, synthetic_mode=True, providers={...})`
   is a trusted test-only interface that **requires** an explicitly injected,
@@ -134,8 +241,8 @@ Safety guards enforced by `reconstruct_provider_data.py`:
 
 ### Known limitations (what cannot be reconstructed reliably)
 
-- Live upstream reconstruction is disabled until provider adapters enforce
-  streaming transfer-byte, timeout, and rate bounds.
+- Live upstream reconstruction is disabled. Eight providers can run within
+  enforced network limits, tested against an offline server only.
 - Private correspondence, scanned originals, authenticated sources, and
   human-reviewed worksheets.
 - Portals requiring interactive login, session cookies, CAPTCHAs, or private

@@ -111,8 +111,20 @@ All of these execute during builds. Build only collections you trust.
 - Publication slugs must be unique within a collection.
 - There is no fallback to the engine's or a neighboring collection's
   configuration.
-- **Known limitation:** figure, table, cover, bibliography, and logo paths are
-  not all uniformly validated for symlink escape before rendering.
+- Figures, covers, logos, bibliographies, and figure and table registries are
+  resolved before any renderer runs. Traversal, unexpected absolute paths,
+  `file:` URLs, and symlinks that leave the allowed roots stop the build.
+
+| Input | May resolve inside |
+|---|---|
+| Images and other files referenced by chapters, generated content, raw HTML or LaTeX, SVG, or CSS | the collection, or a workspace listed in `asset_roots` (or `BOOKWORKS_SOURCE_ROOT`) |
+| `cover_image`, `presentation.cover_logo`, `bibliography`, `figure_registry`, `table_registry`, chapters, appendices | the collection |
+| External files | `external-assets.yml`, or `bookworks-source:` for `cover_logo` and `chapter_art` |
+
+`make validate` reports these early from a quick scan of the Markdown. The build
+repeats the check on Pandoc's parse of the complete manuscript, and that result
+decides. `BOOKWORKS_ALLOW_MISSING_ASSETS=1` permits an absent image, never an
+unsafe one.
 
 ## Source URIs
 

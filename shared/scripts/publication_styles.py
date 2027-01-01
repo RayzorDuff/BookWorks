@@ -6,16 +6,19 @@ from typing import Any
 import yaml
 
 try:
-    from engine_context import ENGINE_ROOT, collection_root
+    from engine_context import ENGINE_ROOT, collection_root, require_within
 except ModuleNotFoundError:
-    from shared.scripts.engine_context import ENGINE_ROOT, collection_root
+    from shared.scripts.engine_context import ENGINE_ROOT, collection_root, require_within
 
 STYLE_ROOT = ENGINE_ROOT / "shared" / "styles"
 
 
 def style_path(style_name: str) -> Path:
     override = collection_root() / "styles" / style_name / "style.yml"
-    return override if override.is_file() else STYLE_ROOT / style_name / "style.yml"
+    if override.is_file():
+        require_within(override, collection_root())
+        return override
+    return STYLE_ROOT / style_name / "style.yml"
 
 
 def load_style(style_name: str) -> dict[str, Any]:

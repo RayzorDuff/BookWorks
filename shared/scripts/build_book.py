@@ -7,12 +7,12 @@ import yaml
 
 try:
     from engine_context import (
-        canva_settings, ENGINE_ROOT, collection_resource, engine_path, engine_version, enter_collection,
+        canva_settings, CollectionError, ENGINE_ROOT, collection_resource, engine_path, engine_version, enter_collection,
         collection_root, load_manifest, local_config_path, require_within,
     )
 except ModuleNotFoundError:
     from shared.scripts.engine_context import (
-        canva_settings, ENGINE_ROOT, collection_resource, engine_path, engine_version, enter_collection,
+        canva_settings, CollectionError, ENGINE_ROOT, collection_resource, engine_path, engine_version, enter_collection,
         collection_root, load_manifest, local_config_path, require_within,
     )
 from asset_workspaces import load_asset_roots, resolve_asset_uri
@@ -32,6 +32,7 @@ from optimize_embedded_html_images import optimize_html
 from canva_build_provenance import canva_inputs
 from publication_assets import CANVA_CACHE, image_references
 from publication_pdf_checks import verify_pdf_fields
+from render_paths import RenderInputs, RenderPathError, declared_file
 from populate_docx_toc import populate_toc
 from stamp_publication_identity import (
     latex_title_date,
@@ -56,6 +57,16 @@ if not book_yml.exists():
     raise SystemExit(f'Missing {book_yml}')
 
 data = yaml.safe_load(book_yml.read_text(encoding='utf-8')) or {}
+
+
+def contained(check, *values, **options):
+    """Stop the build on an unsafe input; optional-art handlers must not downgrade it."""
+    try:
+        return check(*values, **options)
+    except (RenderPathError, CollectionError) as exc:
+        raise SystemExit(f'Unsafe render input: {exc}') from exc
+
+
 external_assets_manifest = book_dir / 'external-assets.yml'
 if external_assets_manifest.is_file():
     subprocess.check_call([
@@ -87,6 +98,7 @@ if style_name:
         if workspace:
             source_spec = Path(workspace) / 'canva' / 'styles' / style_name / 'style-spec.yml'
             if source_spec.is_file():
+                contained(require_within, source_spec, Path(workspace))
                 style_config, style_css = load_spec(source_spec)
                 style_source_path = source_spec
                 if style_config['id'] != style_name:
@@ -240,11 +252,13 @@ def run_pandoc(manifest: Path, basename: str, ext: str, *, title: str, version: 
         if style_css:
             css_path = manifest.parent / 'canva-generated-style.css'
             css_path.write_text(style_css, encoding='utf-8')
+            contained(RenderInputs(collection, book_dir).check_contents, css_path.resolve(), f'style {style_name}')
             cmd.extend(['--css', str(css_path)])
         elif css:
             stylesheet = collection_resource(collection, str(css))
             if stylesheet is None:
                 raise FileNotFoundError(f'Style stylesheet not found in the collection or engine: {css}')
+            contained(RenderInputs(collection, book_dir).check_contents, stylesheet.resolve(), f'style {style_name}')
             cmd.extend(['--css', str(stylesheet)])
     if ext == 'html':
         # The artifact must remain styled when opened directly from output/;
@@ -373,6 +387,7 @@ try:
         if archive_dir.is_dir():
             for candidate in sorted(archive_dir.glob('*.png')):
                 if candidate.stem != 'cover':
+                    contained(require_within, candidate, Path(archive_root))
                     chapter_artwork.setdefault(candidate.stem, candidate)
 except (OSError, ValueError, TypeError) as exc:
     print(f'WARNING: chapter art archive unavailable ({exc}); building without missing art', file=sys.stderr)
@@ -405,7 +420,8 @@ if logo_setting:
         candidate = Path(logo_value).expanduser()
         if not candidate.is_absolute():
             candidate = book_dir / candidate
-        require_within(candidate, collection)
+        contained(declared_file, collection, book_dir, 'presentation.cover_logo', logo_value)
+        contained(require_within, candidate, collection)
     if candidate is None or not candidate.is_file():
         if (logo_value.startswith('bookworks-source:')
                 and os.environ.get('BOOKWORKS_CI_ALLOW_MISSING_EXTERNAL_ART') == '1'
@@ -427,13 +443,15 @@ cover_is_theme = False
 theme_cover_background = None
 cover_path = book_dir / str(data.get('cover_image')) if data.get('cover_image') else None
 if cover_path is not None:
-    require_within(cover_path, collection)
+    contained(declared_file, collection, book_dir, 'cover_image', data['cover_image'])
+    contained(require_within, cover_path, collection)
 cover_path = cover_path if cover_path is not None and cover_path.is_file() else None
 # Archived publication artwork may include a dedicated cover, distinct from
 # the theme's default background; explicit book.yml cover still takes priority.
 if cover_path is None and archive_root:
     archived_cover = Path(archive_root) / 'canva' / 'chapter-art' / slug / 'cover.png'
     if archived_cover.is_file():
+        contained(require_within, archived_cover, Path(archive_root))
         cover_path = archived_cover
         cover_is_theme = True
         print(f'Canva publication cover applied: {archived_cover}')
@@ -448,6 +466,8 @@ if cover_path is None and style_name:
         if root:
             candidate = Path(root) / 'canva' / 'styles' / style_name / 'style-spec.yml'
             if candidate.is_file():
+                contained(require_within, candidate, Path(root))
+                contained(require_within, candidate.parent / f'{style_name}.pdf', Path(root))
                 local_spec = candidate
         if local_spec:
             art = materialize_theme_art(local_spec, destination=build_dir / 'rendered-art')
@@ -477,6 +497,8 @@ if theme_motif is None and style_name:
         if root:
             folder = Path(root) / 'canva' / 'styles' / style_name
             if (folder / (style_name + '.pdf')).is_file():
+                contained(require_within, folder / (style_name + '.pdf'), Path(root))
+                contained(require_within, folder / 'style-spec.yml', Path(root))
                 theme_art = materialize_theme_art(folder / 'style-spec.yml', destination=build_dir / 'rendered-art')
                 if theme_art.get('cover_background'):
                     theme_motif = None
@@ -546,6 +568,15 @@ for profile_name in profiles:
         )
     # Pandoc only warns about an absent image, so an edition could silently lose its maps.
     documents = [book_dir / str(name) for key in ('chapters', 'appendices') for name in effective.get(key) or []]
+    inputs = RenderInputs(collection, book_dir, documents)
+    for field in ('chapters', 'appendices', 'bibliography'):
+        for name in effective.get(field) or []:
+            contained(declared_file, collection, book_dir, field, name)
+    for field in ('figure_registry', 'table_registry'):
+        if effective.get(field):
+            contained(declared_file, collection, book_dir, field, effective[field])
+    for chapter, picture in chapter_artwork.items():
+        contained(inputs.check_image, picture, f'chapter artwork {chapter}')
     absent = sorted(path for path in image_references(Path(), book_dir, documents) if not Path(path).is_file())
     if absent:
         message = f'{len(absent)} image(s) required by this edition are missing: ' + ', '.join(absent[:8])
@@ -570,6 +601,9 @@ for profile_name in profiles:
     if profile_name:
         manifest_cmd.extend(['--profile', profile_name])
     subprocess.check_call(manifest_cmd)
+    if pandoc:
+        # Every renderer reads this manuscript, or a copy made from it.
+        contained(inputs.check_manuscript, manifest, pandoc)
 
     outputs = effective.get('outputs', {}) or {}
     requested = [name for name, enabled in outputs.items() if enabled]

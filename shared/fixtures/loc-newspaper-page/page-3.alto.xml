@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alto xmlns="http://www.loc.gov/standards/alto/ns-v2#">
+<Description><OCRProcessing ID="OCR.0"><ocrProcessingStep><processingSoftware>
+<softwareName>Invented OCR</softwareName><softwareVersion>0.0</softwareVersion>
+</processingSoftware></ocrProcessingStep></OCRProcessing></Description>
+<Layout><Page ID="P3"><PrintSpace><TextBlock>
+<TextLine><String CONTENT="THE"/><String CONTENT="EXAMPLE"/><String CONTENT="VALLEY"/><String CONTENT="LEDGER."/></TextLine>
+<TextLine><String CONTENT="The"/><String CONTENT="Invented"/><String CONTENT="Ditch"/><String CONTENT="Company"/><String CONTENT="met"/><String CONTENT="Monday"/></TextLine>
+<TextLine><String CONTENT="and"/><String CONTENT="voted"/><String CONTENT="to"/><String CONTENT="open"/><String CONTENT="the"/><String CONTENT="upper"/><String CONTENT="gate"/><String CONTENT="on"/><String CONTENT="April"/><String CONTENT="l5."/></TextLine>
+</TextBlock></PrintSpace></Page></Layout>
+</alto>
