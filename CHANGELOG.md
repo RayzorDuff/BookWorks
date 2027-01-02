@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- CI: a newer push cancels the older pull request run.
+
 ## 1.1.0 - 2026-12-31
 
 ### Fixes
